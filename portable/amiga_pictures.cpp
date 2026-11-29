@@ -320,7 +320,7 @@ PictureArchive read_daa(const std::filesystem::path& path, const std::string& st
 
 bool is_amiga_ilbm(const std::filesystem::path& path)
 {
-    auto extension = path.extension().string();
+    auto extension = path.extension().u8string();
     for (auto& c : extension)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (extension != ".lbm" && extension != ".iff" && extension != ".ilbm")
@@ -553,7 +553,7 @@ Frame intro_frame(const Bytes& raw, unsigned screen)
 
 bool is_amiga_intro(const std::filesystem::path& path)
 {
-    auto name = path.filename().string();
+    auto name = path.filename().u8string();
     for (auto& c : name)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (name != "intro")
@@ -609,10 +609,10 @@ PictureArchive read_amiga_intro(const std::filesystem::path& path)
 
 std::optional<PictureArchive> try_amiga_pictures(const std::filesystem::path& path)
 {
-    auto title = path.stem().string();
+    auto title = path.stem().u8string();
     for (auto& ch : title)
         ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    auto ext = path.extension().string();
+    auto ext = path.extension().u8string();
     for (auto& ch : ext)
         ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     if (ext == ".DAA")

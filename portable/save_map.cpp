@@ -33,7 +33,7 @@ fs::path companion(const fs::path& folder, const std::string& name)
     std::error_code error;
     for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
         std::error_code file_error;
-        if (upper(it->path().filename().string()) == name && it->is_regular_file(file_error))
+        if (upper(it->path().filename().u8string()) == name && it->is_regular_file(file_error))
             return it->path();
     }
     return {};
@@ -81,7 +81,7 @@ bool is_saved_world(const std::filesystem::path& path)
 {
     static const std::regex name(R"(SAVGAM[A-Z]\.DAT)", std::regex::icase);
     std::error_code error;
-    return std::regex_match(path.filename().string(), name) &&
+    return std::regex_match(path.filename().u8string(), name) &&
            std::filesystem::file_size(path, error) == 13137 && !error;
 }
 
@@ -122,7 +122,7 @@ SavedMap read_saved_map(const std::filesystem::path& path)
                                  a.event != b.event || a.event_flag != b.event_flag);
         }
     }
-    saved.visited = explored(read_bytes(companion(folder, upper(path.stem().string()) + ".MAP")),
+    saved.visited = explored(read_bytes(companion(folder, upper(path.stem().u8string()) + ".MAP")),
                              saved.script, saved.map_id);
     return saved;
 }

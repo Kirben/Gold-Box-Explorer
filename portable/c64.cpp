@@ -65,14 +65,14 @@ std::optional<fs::path> find_file(const fs::path& folder, const std::string& nam
 {
     std::error_code error;
     for (const auto& file : fs::directory_iterator(folder, error))
-        if (upper(file.path().filename().string()) == name && file.is_regular_file())
+        if (upper(file.path().filename().u8string()) == name && file.is_regular_file())
             return file.path();
     return {};
 }
 
 bool disk_folder(const fs::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     return name.size() == 5 && name.compare(0, 4, "DISK") == 0 && name.back() >= '1' && name.back() <= '8';
 }
 
@@ -570,7 +570,7 @@ PictureArchive wilderness(const fs::path& path, const Bytes& bytes, unsigned id)
         throw std::runtime_error("Unrecognized C64 wilderness configuration");
     const auto font = companion(path, "CHARSET.PRG");
     require(font, 514, 0x1000);
-    const auto secondary = companion(path, "SECSET" + upper(path.stem().string()).substr(7) + ".PRG");
+    const auto secondary = companion(path, "SECSET" + upper(path.stem().u8string()).substr(7) + ".PRG");
     require(secondary, 1538, 0x1588);
     PictureArchive result;
     result.frames.push_back(image(id, 0, width * 24, height * 24));
@@ -667,7 +667,7 @@ PictureArchive wall_pictures(const fs::path& path, const Bytes& bytes, unsigned 
         load(secondary, 64, shared);
     loaded[32] = true;
     if (!combined) {
-        const auto name = upper(path.stem().string());
+        const auto name = upper(path.stem().u8string());
         auto matching = companion(path, "WALLSET" + name.substr(7) + ".PRG");
         unsigned placed = 0;
         if (later && matching.size() == 1538) {
@@ -688,7 +688,7 @@ PictureArchive wall_pictures(const fs::path& path, const Bytes& bytes, unsigned 
             Bytes candidate;
             bool ambiguous = false;
             for (const auto& entry : fs::directory_iterator(fs::absolute(path).parent_path())) {
-                const auto name = upper(entry.path().filename().string());
+                const auto name = upper(entry.path().filename().u8string());
                 if (name.size() != 13 || name.compare(0, 7, "WALLSET") != 0 ||
                     name.substr(9) != ".PRG" || !entry.is_regular_file())
                     continue;
@@ -740,7 +740,7 @@ PictureArchive scene_picture(const fs::path& path, const Bytes& bytes, unsigned 
     const unsigned cells = columns * rows, glyph_start = 2 + 2 * cells;
     const unsigned colors = glyph_start + 1536;
     const unsigned glyph_bytes = full ? 1536 : bytes.size() == 1778 ? 1248 : 512;
-    const auto folder = upper(fs::absolute(path).parent_path().parent_path().filename().string());
+    const auto folder = upper(fs::absolute(path).parent_path().parent_path().filename().u8string());
     const bool shifted = full && (id == 0x71 || id == 0x72) &&
         (folder.find("BUCK_ROGERS") != std::string::npos || folder.find("BUCK ROGERS") != std::string::npos);
     std::array<std::uint8_t, 2048> glyphs{};
@@ -1140,7 +1140,7 @@ bool is_extra_buck_spell_bank(const std::string& name)
 
 bool is_hillsfar_display(const fs::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     const bool bitmap = name == "T0" || name == "T0.PRG";
     const bool credits = name == "CR" || name == "CR.PRG";
     if (!bitmap && !credits && name != "T1" && name != "T1.PRG")
@@ -1205,7 +1205,7 @@ PictureArchive hillsfar_display(const fs::path& path, const Bytes& bytes)
 
 bool is_c64_picture(const fs::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     return name == "TITLEPG.PRG" || name == "INIT.PRG" || name == "CHARSET.PRG" ||
            name == "SPR.TP" || name == "SPELLE65.PRG" || name == "SPELLE66.PRG" || name == "SPELLE64.PRG" ||
            name == "COM.PREP.PRG" || name == "SQRPACI00.PRG" || name == "FINAL.PRG" ||
@@ -1612,7 +1612,7 @@ std::vector<RecordRow> pool_party(const fs::path& path, const Bytes& selected, b
 
 bool is_c64_record(const fs::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     return hillsfar_character(name) || character_filename(name) || later_save(name) ||
            name == "SAVEDGAME0.PRG" || name == "SAVEDGAME1.PRG" ||
            name == "ITEMS.PRG" || name == "ITEMNAMES.PRG" || std::regex_match(name, records);
@@ -1620,7 +1620,7 @@ bool is_c64_record(const fs::path& path)
 
 std::vector<RecordRow> read_c64_records(const fs::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     const auto bytes = read_prg(path);
     if (hillsfar_character(name)) {
         // CG0 fills the character block at $14d3 and indexes the name at $14d5.
@@ -1774,7 +1774,7 @@ std::vector<RecordRow> read_c64_records(const fs::path& path)
 
 PictureArchive read_c64_picture(const fs::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     const auto bytes = read_prg(path);
     PictureArchive result;
     if (is_hillsfar_display(path)) {

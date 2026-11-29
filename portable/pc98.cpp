@@ -232,17 +232,17 @@ std::string pc98_text(std::string_view text)
 bool is_pc98_title(const std::filesystem::path& path)
 {
     static const std::regex name(R"(TITLE[12][BGR]\.DAX)", std::regex::icase);
-    return std::regex_match(path.filename().string(), name);
+    return std::regex_match(path.filename().u8string(), name);
 }
 
 PictureArchive read_pc98_title(const std::filesystem::path& path)
 {
-    const auto prefix = upper(path.stem().string()).substr(0, 6);
+    const auto prefix = upper(path.stem().u8string()).substr(0, 6);
     const auto folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
     std::array<Bytes, 3> planes;
     const std::string channels = "BRG";
     for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-        const auto name = upper(entry.path().filename().string());
+        const auto name = upper(entry.path().filename().u8string());
         if (!is_pc98_title(entry.path()) || name.compare(0, 6, prefix) != 0)
             continue;
         auto records = read_dax(entry.path());
@@ -277,7 +277,7 @@ std::vector<Frame> decode_pc98_wall_tiles(const DaxRecord& record)
 
 PictureArchive read_pc98_pictures(const std::filesystem::path& path, const std::vector<DaxRecord>& records)
 {
-    const auto family = upper(path.stem().string());
+    const auto family = upper(path.stem().u8string());
     const bool tile_bank = family == "DUNGCOM" || family == "RANDCOM" || family == "WILDCOM" || family == "BACPAC";
     const bool encounter = family == "SPRIT";
     const bool masked = encounter || family == "CPIC" || family == "COMSPR" ||

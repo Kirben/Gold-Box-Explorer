@@ -354,7 +354,7 @@ std::vector<RecordRow> later_amiga_records(const std::filesystem::path& path, Re
     if (kind == RecordKind::inventory || kind == RecordKind::monster_effects) {
         const auto folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
         for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-            if (upper(entry.path().filename().string()) != "MONCHA.GLB")
+            if (upper(entry.path().filename().u8string()) != "MONCHA.GLB")
                 continue;
             for (const auto& owner : read_amiga_glb(entry.path(), nullptr)) {
                 if (!owner.bytes.empty()) {
@@ -786,11 +786,11 @@ std::vector<RecordRow> read_frua_items(const std::filesystem::path& path)
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (!entry.is_regular_file())
             continue;
-        const auto name = upper(entry.path().filename().string());
+        const auto name = upper(entry.path().filename().u8string());
         if (name == "ITEM.DAT") definitions = entry.path();
         if (name == "ITEMS.DAT") base = entry.path();
     }
-    if (upper(path.filename().string()) == "ITEM.DAT") definitions = path;
+    if (upper(path.filename().u8string()) == "ITEM.DAT") definitions = path;
     else base = path;
     if (definitions.empty())
         return read_base_items(base);
@@ -974,9 +974,9 @@ std::vector<RecordRow> read_frua_save(const std::filesystem::path& path)
 
 std::vector<RecordRow> read_luck(const std::filesystem::path& path)
 {
-    auto records = upper(path.extension().string()) == ".GLB" ? read_amiga_glb(path, "TILE")
+    auto records = upper(path.extension().u8string()) == ".GLB" ? read_amiga_glb(path, "TILE")
                                                                : try_amiga_dax(path);
-    if (records.empty() && upper(path.extension().string()) == ".DAX")
+    if (records.empty() && upper(path.extension().u8string()) == ".DAX")
         records = read_dax(path);
     if (records.empty())
         throw std::runtime_error("No dialogue records in LUCK archive");
@@ -1108,8 +1108,8 @@ std::vector<RecordRow> read_vault(const std::filesystem::path& path)
         const auto folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
         static const std::regex slot(R"(SAVGAM[A-J]\.(SAV|PTY))");
         for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-            if (!std::regex_match(upper(entry.path().filename().string()), slot) || !entry.is_regular_file()) continue;
-            const bool knights = upper(entry.path().extension().string()) == ".PTY";
+            if (!std::regex_match(upper(entry.path().filename().u8string()), slot) || !entry.is_regular_file()) continue;
+            const bool knights = upper(entry.path().extension().u8string()) == ".PTY";
             if (knights ? entry.file_size() != 2925 : entry.file_size() < 5143) continue;
             const unsigned header = knights ? 12 : 28;
             const unsigned width = knights ? 72 : 70;
@@ -1166,10 +1166,19 @@ std::vector<RecordRow> read_vault(const std::filesystem::path& path)
     }
     // Dark Queen uses 17-byte ItemRec and FRUA uses 18. Beyond the
     // mandatory padding, use the corresponding save slot to disambiguate.
+    const auto has_queen_save = [&] {
+        const auto name = "SAVGAM" + upper(path.stem().u8string()).substr(5) + ".QSV";
+        const auto folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            if (upper(entry.path().filename().u8string()) == name && entry.is_regular_file())
+                return true;
+        }
+        return false;
+    };
     const bool queen = bytes.size() == 866 ||
         (bytes.size() > 866 && (bytes.size() - header_size) % 17 == 0 &&
          ((bytes.size() - header_size) % 18 != 0 ||
-          std::filesystem::exists(path.parent_path() / ("SAVGAM" + upper(path.stem().string()).substr(5) + ".QSV"))));
+          has_queen_save()));
     const unsigned record_size = queen ? 17 : 18;
     if (bytes.size() < header_size + padded_records * record_size ||
         (bytes.size() - header_size) % record_size != 0 || word(data, 12) != 0xffff)
@@ -1379,7 +1388,7 @@ std::vector<RecordRow> amiga_inline_party(const std::vector<std::uint8_t>& b, un
 std::vector<RecordRow> read_party_save(const std::filesystem::path& path)
 {
     const auto bytes = read_record_file(path);
-    const auto ext = upper(path.extension().string());
+    const auto ext = upper(path.extension().u8string());
     if (ext == ".DAA" && bytes.size() >= 2633) {
         // Countdown writer $2A252: 402-byte character, two lists of
         // 70-byte items, then 10-byte effects. The slot header stores the
@@ -1475,7 +1484,7 @@ std::vector<RecordRow> read_party_save(const std::filesystem::path& path)
                 throw std::runtime_error("Invalid Amiga party member filename");
             RecordRow member{i + 1, 0, stem, {}};
             for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-                if (upper(entry.path().filename().string()) != upper(stem) + (knights ? ".GAM" : ".SAV")) continue;
+                if (upper(entry.path().filename().u8string()) != upper(stem) + (knights ? ".GAM" : ".SAV")) continue;
                 auto data = read_record_file(entry.path());
                 if (pool && data.size() == 288) member = amiga_monster({i + 1, 288, std::move(data)});
                 if (!pool && data.size() == (knights ? 232u : 426u)) member.name = amiga_name(data.data(), 16);
@@ -1519,7 +1528,7 @@ std::vector<RecordRow> read_party_save(const std::filesystem::path& path)
         const auto filename = upper(stem) + (bytes.size() == 2913 ? ".GAM" : ".SAV");
         const auto folder = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
         for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-            if (upper(entry.path().filename().string()) != filename || !entry.is_regular_file()) continue;
+            if (upper(entry.path().filename().u8string()) != filename || !entry.is_regular_file()) continue;
             auto data = read_record_file(entry.path());
             if (known_monster_size(data.size())) {
                 const auto length = static_cast<unsigned>(data.size());
@@ -1537,7 +1546,7 @@ std::vector<RecordRow> read_save_rows(const std::filesystem::path& path, RecordK
 {
     const auto bytes = read_record_file(path);
     if (kind == RecordKind::saved_character) {
-        if (upper(path.extension().string()) == ".GUY" && bytes.size() != 422)
+        if (upper(path.extension().u8string()) == ".GUY" && bytes.size() != 422)
             return read_party_save(path);
         if ((bytes.size() == 232 || bytes.size() == 426) && bytes.front() >= 32) {
             RecordRow row{0, 0, amiga_name(bytes.data(), 16), {{"Format", "Amiga character"}}};
@@ -1554,15 +1563,15 @@ std::vector<RecordRow> read_save_rows(const std::filesystem::path& path, RecordK
         return {std::move(row)};
     }
     const bool effects = kind == RecordKind::saved_effects;
-    const auto extension = upper(path.extension().string());
+    const auto extension = upper(path.extension().u8string());
     if (extension == ".WIZ")
         return {death_knights_spells({0, static_cast<unsigned>(bytes.size()), bytes}, nullptr)};
     std::string owner;
     std::size_t owner_size = 0;
     const auto folder = path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path();
     for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-        const auto ext = upper(entry.path().extension().string());
-        if (upper(entry.path().stem().string()) != upper(path.stem().string()) ||
+        const auto ext = upper(entry.path().extension().u8string());
+        if (upper(entry.path().stem().u8string()) != upper(path.stem().u8string()) ||
             (ext != ".SAV" && ext != ".GUY" && ext != ".WHO" && ext != ".GAM" && ext != ".PC"))
             continue;
         try {
@@ -1658,15 +1667,15 @@ RecordKind record_kind(const std::filesystem::path& path)
         return RecordKind::ecl;
     if (is_c64_record(path))
         return RecordKind::c64;
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     if (name == "LUCK.DAX" || name == "LUCK.GLB") return RecordKind::luck;
     if (name == "SHIPS2.DAX") return RecordKind::countdown_ships;
     if (name == "ITEMS" || name == "ITEMS.1") return RecordKind::base_items;
     if (name == "ITEM.DAT" || name == "ITEMS.DAT") return RecordKind::frua_items;
     if (name == "GAME001.DAT") return RecordKind::frua_design;
-    if (name.compare(0, 3, "GEO") == 0 && upper(path.extension().string()) == ".DAT")
+    if (name.compare(0, 3, "GEO") == 0 && upper(path.extension().u8string()) == ".DAT")
         return RecordKind::frua_geo;
-    if (name.compare(0, 6, "SAVGAM") == 0 && upper(path.extension().string()) == ".CSV")
+    if (name.compare(0, 6, "SAVGAM") == 0 && upper(path.extension().u8string()) == ".CSV")
         return RecordKind::frua_save;
     if (name == "STRINGS.GLB") return RecordKind::amiga_text;
     if (name == "MONCHA.LIB") return RecordKind::monsters;
@@ -1683,7 +1692,7 @@ RecordKind record_kind(const std::filesystem::path& path)
     if (std::regex_match(name, spell_archive)) return RecordKind::monster_spells;
     static const std::regex item_name(R"(ITEM[0-9]*\.(DAX|GLB))");
     if (std::regex_match(name, item_name)) return RecordKind::items;
-    const auto extension = upper(path.extension().string());
+    const auto extension = upper(path.extension().u8string());
     if (extension == ".XMI") return RecordKind::xmi;
     static const std::regex party_name(R"(SAVGAM[A-JZ]\.(DAT|PTY|QSV|SAV|DAA))");
     if (std::regex_match(name, party_name)) return RecordKind::dos_party;
@@ -1697,7 +1706,7 @@ RecordKind record_kind(const std::filesystem::path& path)
     if (extension == ".HIL") return RecordKind::hillsfar_character;
     if (extension == ".GAM" && name.compare(0, 6, "CHRDAT") == 0)
         return RecordKind::saved_character;
-    const auto stem = upper(path.stem().string());
+    const auto stem = upper(path.stem().u8string());
     if (stem == "VAULT" && extension.size() == 2 && extension[1] >= 'A' && extension[1] <= 'J')
         return RecordKind::vault;
     if (extension == ".DAT" && (stem == "VAULT" ||
@@ -1792,7 +1801,7 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
     if (kind == RecordKind::saved_character || kind == RecordKind::saved_inventory ||
         kind == RecordKind::saved_effects)
         return read_save_rows(path, kind);
-    const auto extension = upper(path.extension().string());
+    const auto extension = upper(path.extension().u8string());
     if (kind == RecordKind::monsters && (extension == ".GLB" || extension == ".LIB")) {
         std::ifstream stream(path, std::ios::binary);
         char signature[4]{};
@@ -1808,7 +1817,7 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
     if (!amiga)
         records = read_dax(path);
     const bool trailer = !amiga && merged(records);
-    const auto filename = upper(path.filename().string());
+    const auto filename = upper(path.filename().u8string());
     std::map<unsigned, std::string> owners;
     std::size_t owner_size = 0;
     if (kind == RecordKind::inventory || kind == RecordKind::monster_effects ||
@@ -1818,8 +1827,8 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
             ? "MON" + filename.substr(4, filename.size() - 8) + "CHA.DAX"
             : filename.substr(0, filename.size() - 7) + "CHA.DAX";
         for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-            const auto candidate = upper(entry.path().filename().string());
-            if (candidate != companion && !(!amiga && upper(path.extension().string()) == ".DAT" &&
+            const auto candidate = upper(entry.path().filename().u8string());
+            if (candidate != companion && !(!amiga && upper(path.extension().u8string()) == ".DAT" &&
                 candidate == companion.substr(0, companion.size() - 3) + "DAT"))
                 continue;
             try {

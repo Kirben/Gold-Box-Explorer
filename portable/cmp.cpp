@@ -151,7 +151,7 @@ PictureArchive read_amiga_cmp(const Bytes& source, std::string_view name)
 
 bool is_cmp_archive(const std::filesystem::path& path)
 {
-    if (upper(path.extension().string()) != ".CMP")
+    if (upper(path.extension().u8string()) != ".CMP")
         return false;
     constexpr std::string_view names[]{
         "AGUY0", "AGUY1", "AGUY2", "AGUY3", "ARENA", "CAMP", "CRED", "EQBDR",
@@ -159,7 +159,7 @@ bool is_cmp_archive(const std::filesystem::path& path)
         "HFBORDER", "ICONS", "LCSCR", "MAP", "MAZE0", "MAZE1", "MAZE2", "MAZEGUYS",
         "NPC", "SHOPS", "SKYFLOOR", "SYMBOLS", "TARGOBJS", "TARGSCRN", "TITLE", "TOOLS"
     };
-    const auto name = upper(path.stem().string());
+    const auto name = upper(path.stem().u8string());
     return std::find(std::begin(names), std::end(names), name) != std::end(names);
 }
 
@@ -175,7 +175,7 @@ PictureArchive read_cmp(const std::filesystem::path& path)
     file.seekg(0);
     if (!file.read(reinterpret_cast<char*>(source.data()), length))
         throw std::runtime_error("Unable to read the Hillsfar CMP file");
-    const auto name = upper(path.stem().string());
+    const auto name = upper(path.stem().u8string());
     if (source.size() >= 35 && ((unsigned(source[32]) << 8) | source[33]) == source.size() - 34 &&
         word(source, 0) != source.size() - 2)
         return read_amiga_cmp(source, name);
@@ -203,9 +203,9 @@ PictureArchive read_cmp(const std::filesystem::path& path)
 
 bool is_anm_archive(const std::filesystem::path& path)
 {
-    if (upper(path.extension().string()) != ".ANM")
+    if (upper(path.extension().u8string()) != ".ANM")
         return false;
-    const auto name = upper(path.stem().string());
+    const auto name = upper(path.stem().u8string());
     return name == "CLERIC" || name == "FIGHTER" || name == "MU" || name == "THIEF";
 }
 
@@ -244,7 +244,7 @@ PictureArchive read_anm(const std::filesystem::path& path)
 
 bool is_packwall_archive(const std::filesystem::path& path)
 {
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     return name == "PACKWALL.OUT" || name == "PACKWALL.OST";
 }
 
@@ -254,7 +254,7 @@ PictureArchive read_packwall(const std::filesystem::path& path)
     constexpr unsigned sheet_height = 96;
     constexpr unsigned perspectives = 11;
     constexpr auto archive_size = wall_count * wall_record_size;
-    const bool amiga = upper(path.extension().string()) == ".OST";
+    const bool amiga = upper(path.extension().u8string()) == ".OST";
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file || file.tellg() != archive_size)
         throw std::runtime_error("Expected a 108300-byte Hillsfar PACKWALL archive");

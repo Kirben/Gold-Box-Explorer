@@ -8,7 +8,7 @@ namespace goldbox {
 bool is_geo_archive(const std::filesystem::path& path)
 {
     static const std::regex name(R"(GEO[0-9]*\.DAX)", std::regex::icase);
-    return std::regex_match(path.filename().string(), name);
+    return std::regex_match(path.filename().u8string(), name);
 }
 
 bool has_geo_trailer(const std::vector<DaxRecord>& records)

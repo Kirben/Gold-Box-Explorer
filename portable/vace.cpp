@@ -32,12 +32,12 @@ std::string upper(std::string name)
 
 fs::path companion(const fs::path& selected, const char* extension)
 {
-    if (upper(selected.extension().string()) == extension)
+    if (upper(selected.extension().u8string()) == extension)
         return selected;
-    const auto name = upper(selected.stem().string()) + extension;
+    const auto name = upper(selected.stem().u8string()) + extension;
     const auto folder = selected.has_parent_path() ? selected.parent_path() : fs::path(".");
     for (const auto& entry : fs::directory_iterator(folder)) {
-        if (upper(entry.path().filename().string()) == name && entry.is_regular_file())
+        if (upper(entry.path().filename().u8string()) == name && entry.is_regular_file())
             return entry.path();
     }
     throw std::runtime_error("VACE graphics require the matching " + name + " file in the same folder");
@@ -159,8 +159,8 @@ Frame render(const Pixels& pixels, const Palette& palette, unsigned index)
 
 bool is_vace_archive(const fs::path& path)
 {
-    const auto stem = upper(path.stem().string());
-    const auto extension = upper(path.extension().string());
+    const auto stem = upper(path.stem().u8string());
+    const auto extension = upper(path.extension().u8string());
     return (stem == "INTRO" || stem == "FINAL") && (extension == ".BMA" || extension == ".ACF");
 }
 

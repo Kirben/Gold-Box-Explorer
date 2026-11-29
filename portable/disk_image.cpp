@@ -53,7 +53,7 @@ fs::path unique_path(const fs::path& directory, std::string name, std::set<std::
 {
     auto candidate = fs::path(name);
     for (unsigned i = 2; !used.insert(upper(candidate.string())).second; ++i)
-        candidate = fs::path(name).stem().string() + "~" + std::to_string(i) + fs::path(name).extension().string();
+        candidate = fs::path(name).stem().u8string() + "~" + std::to_string(i) + fs::path(name).extension().u8string();
     return directory / candidate;
 }
 
@@ -101,7 +101,7 @@ void extract_d64(const Bytes& image, const fs::path& destination)
             while (length && entry[4 + length] == 0xa0)
                 --length;
             auto name = host_name(entry + 5, length, true);
-            if (type == 2 && upper(fs::path(name).extension().string()) != ".PRG")
+            if (type == 2 && upper(fs::path(name).extension().u8string()) != ".PRG")
                 name += ".PRG";
             Bytes content;
             std::set<unsigned> chain;
@@ -225,7 +225,7 @@ private:
 
 bool is_disk_image(const fs::path& path)
 {
-    const auto extension = upper(path.extension().string());
+    const auto extension = upper(path.extension().u8string());
     return extension == ".ADF" || extension == ".D64";
 }
 
@@ -240,7 +240,7 @@ void extract_disk_image(const fs::path& image, const fs::path& destination)
     std::ifstream stream(image, std::ios::binary);
     if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
         throw std::runtime_error("Could not read the disk image");
-    if (upper(image.extension().string()) == ".D64")
+    if (upper(image.extension().u8string()) == ".D64")
         extract_d64(bytes, destination);
     else
         Adf(bytes).extract(destination);

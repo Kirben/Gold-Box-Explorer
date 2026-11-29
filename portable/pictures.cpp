@@ -480,7 +480,7 @@ bool is_picture_archive(const std::filesystem::path& path)
     static const std::regex name(
         R"(((PIC|SPRIT)[0-9]*[A-Z]?|(8X8D|BACK|BACPAC|BIGPIC|BODY|BORD(ERS?)?|CBODY|CHEAD|COMSPR|CPIC|CURSOR|DUNGCOM|FINAL|HEAD|ICON|OVER|RANDCOM|SKY|SKYGRND|SQRPACI|TILES|TITLE|WILDCOM)[0-9]*)\.DAX)",
         std::regex::icase);
-    const auto file = path.filename().string();
+    const auto file = path.filename().u8string();
     return std::regex_match(file, name) || std::regex_match(file, daa);
 }
 
@@ -543,7 +543,7 @@ PictureArchive read_pictures(const std::filesystem::path& path)
     if (auto amiga = try_amiga_pictures(path))
         return std::move(*amiga);
     PictureArchive archive;
-    const auto filename = path.filename().string();
+    const auto filename = path.filename().u8string();
     static const std::regex animated_pictures(R"(PIC[0-9]*[A-Z]?\.DAX)", std::regex::icase);
     static const std::regex endings(R"(FINAL[0-9]*\.DAX)", std::regex::icase);
     static const std::regex sprites(R"(SPRIT[0-9]*[A-Z]?\.DAX)", std::regex::icase);

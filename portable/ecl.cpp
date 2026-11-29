@@ -67,7 +67,7 @@ constexpr Game games[]{
 std::string detect_game(const std::filesystem::path& path)
 {
     for (auto dir = path.parent_path(); !dir.empty();) {
-        auto name = upper(dir.filename().string());
+        auto name = upper(dir.filename().u8string());
         std::replace(name.begin(), name.end(), '_', ' ');
         std::replace(name.begin(), name.end(), '-', ' ');
         for (const auto& game : games)
@@ -85,7 +85,7 @@ std::string detect_game(const std::filesystem::path& path)
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(
              path.has_parent_path() ? path.parent_path() : ".", error)) {
-        const auto filename = upper(entry.path().filename().string());
+        const auto filename = upper(entry.path().filename().u8string());
         for (const auto& game : games)
             if (filename == game.marker)
                 return game.key;
@@ -382,8 +382,8 @@ RecordRow read_script(DaxRecord record, unsigned slot, std::string game, bool pr
 
 bool is_ecl_archive(const std::filesystem::path& path)
 {
-    const auto stem = upper(path.stem().string());
-    const auto extension = upper(path.extension().string());
+    const auto stem = upper(path.stem().u8string());
+    const auto extension = upper(path.extension().u8string());
     if (stem.compare(0, 3, "ECL") != 0)
         return false;
     const auto suffix = stem.substr(3);
@@ -398,7 +398,7 @@ bool is_ecl_archive(const std::filesystem::path& path)
 static std::vector<RecordRow> read_ecl(const std::filesystem::path& path, std::string_view profile,
                                        std::vector<MapReferences>* references)
 {
-    const auto extension = upper(path.extension().string());
+    const auto extension = upper(path.extension().u8string());
     std::string game(profile);
     std::vector<DaxRecord> records;
     bool amiga_file = false;
@@ -437,7 +437,7 @@ static std::vector<RecordRow> read_ecl(const std::filesystem::path& path, std::s
                 game = detect_game(path);
             if (base == 0x8000 && game == "por")
                 game.clear();
-            records.push_back({static_cast<unsigned>(std::stoul(path.stem().string().substr(3), nullptr, 16)),
+            records.push_back({static_cast<unsigned>(std::stoul(path.stem().u8string().substr(3), nullptr, 16)),
                                static_cast<unsigned>(file.size()), std::move(file)});
         } else {
             records = try_amiga_dax(file);

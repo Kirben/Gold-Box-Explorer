@@ -98,9 +98,9 @@ std::vector<Frame> compose_pieces(const DaxRecord& record, const std::vector<con
 std::vector<Frame> amiga_walls(const fs::path& path, const std::vector<DaxRecord>& records)
 {
     const auto folder = path.has_parent_path() ? path.parent_path() : fs::path(".");
-    const auto name = "8X8D" + upper(path.filename().string()).substr(7);
+    const auto name = "8X8D" + upper(path.filename().u8string()).substr(7);
     for (const auto& file : fs::directory_iterator(folder)) {
-        if (upper(file.path().filename().string()) != name)
+        if (upper(file.path().filename().u8string()) != name)
             continue;
         const auto pictures = try_amiga_pictures(file.path());
         if (!pictures)
@@ -140,7 +140,7 @@ public:
     {
         for (const auto& entry : fs::directory_iterator(folder.empty() ? fs::path(".") : folder))
             if (entry.is_regular_file())
-                files_.emplace(upper(entry.path().filename().string()), entry.path());
+                files_.emplace(upper(entry.path().filename().u8string()), entry.path());
     }
 
     const std::vector<DaxRecord>& archive(const std::string& name)
@@ -233,7 +233,7 @@ public:
             return true;
         for (const auto& file : files_) {
             if (file.first != preferred && is_wall_archive(file.second) &&
-                upper(file.second.extension().string()) == ".DAX" && find(file.first))
+                upper(file.second.extension().u8string()) == ".DAX" && find(file.first))
                 return true;
         }
         return false;
@@ -249,18 +249,18 @@ private:
 bool is_wall_archive(const fs::path& path)
 {
     static const std::regex name(R"(WALLDEF[0-9]*\.(DAX|GLB))", std::regex::icase);
-    return std::regex_match(path.filename().string(), name);
+    return std::regex_match(path.filename().u8string(), name);
 }
 
 PictureArchive read_wall_archive(const fs::path& path)
 {
-    if (upper(path.extension().string()) != ".GLB")
+    if (upper(path.extension().u8string()) != ".GLB")
         return {read_wall_pieces(path), {}};
 
     const auto folder = fs::absolute(path).parent_path();
     std::vector<fs::path> folders{folder, folder.parent_path()};
     auto is_disk = [](const fs::path& dir) {
-        const auto name = upper(dir.filename().string());
+        const auto name = upper(dir.filename().u8string());
         return name.size() >= 5 && name.compare(0, 4, "DISK") == 0 &&
                std::all_of(name.begin() + 4, name.end(), [](unsigned char c) { return std::isalnum(c); });
     };
@@ -284,7 +284,7 @@ PictureArchive read_wall_archive(const fs::path& path)
     bool gateway = false;
     for (const auto& dir : folders) {
         for (const auto& entry : fs::directory_iterator(dir)) {
-            const auto name = upper(entry.path().filename().string());
+            const auto name = upper(entry.path().filename().u8string());
             if (name != "WALLS.TLB" && name != "8X8D.TLB" && name != "8X8DA.TLB" &&
                 name != "8X8DB.TLB" && name != "8X8DC.TLB")
                 continue;
@@ -368,7 +368,7 @@ std::vector<Frame> read_wall_pieces(const fs::path& path)
         return amiga_walls(path, amiga);
     WallResources resources(path.parent_path());
     std::vector<Frame> pieces;
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     const auto& records = resources.archive(name);
     const bool trailer = has_geo_trailer(records);
     for (const auto& record : records) {
@@ -384,7 +384,7 @@ std::vector<Frame> read_wall_pieces(const fs::path& path)
 WallBanks load_map_walls(const fs::path& geo_path, unsigned map_id)
 {
     WallResources resources(geo_path.parent_path());
-    const auto suffix = upper(geo_path.filename().string()).substr(3);
+    const auto suffix = upper(geo_path.filename().u8string()).substr(3);
     const auto& scripts = resources.archive("ECL" + suffix);
     const auto assemble = [&](const std::array<unsigned, 3>& selection, bool pc98) -> std::optional<WallBanks> {
         constexpr unsigned views_per_slot = 50;

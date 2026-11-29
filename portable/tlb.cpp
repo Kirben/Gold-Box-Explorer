@@ -266,28 +266,33 @@ void apply_palette(Slice record, Palette& palette)
         palette[first + i] = {rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], 255};
 }
 
-std::optional<fs::path> combat_palette_path(const fs::path& archive)
-{
-    const auto folder = fs::absolute(archive).parent_path();
-    for (const auto& directory : {folder, folder / "DEFAULT.DSN", folder / "DISK2",
-                                  folder.parent_path() / "DISK2"}) {
-        std::error_code error;
-        for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
-            if (upper(it->path().filename().string()) == "DUNGCOM.TLB" && it->is_regular_file(error))
-                return it->path();
-        }
-    }
-    return {};
-}
-
 std::optional<fs::path> find_resource(const fs::path& folder, const char* name, bool directory = false)
 {
     std::error_code error;
     for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
         std::error_code entry_error;
-        if (upper(it->path().filename().string()) == name &&
+        if (upper(it->path().filename().u8string()) == name &&
             (directory ? it->is_directory(entry_error) : it->is_regular_file(entry_error)))
             return it->path();
+    }
+    return {};
+}
+
+std::optional<fs::path> combat_palette_path(const fs::path& archive)
+{
+    const auto folder = fs::absolute(archive).parent_path();
+    if (const auto local = find_resource(folder, "DUNGCOM.TLB"))
+        return local;
+    const std::optional<fs::path> directories[]{
+        find_resource(folder, "DEFAULT.DSN", true),
+        find_resource(folder, "DISK2", true),
+        find_resource(folder.parent_path(), "DISK2", true)
+    };
+    for (const auto& directory : directories) {
+        if (directory) {
+            if (const auto palette = find_resource(*directory, "DUNGCOM.TLB"))
+                return palette;
+        }
     }
     return {};
 }
@@ -296,7 +301,7 @@ std::optional<fs::path> map_companion(const fs::path& folder, const char* disk, 
 {
     if (const auto local = find_resource(folder, resource))
         return local;
-    const auto name = upper(folder.filename().string());
+    const auto name = upper(folder.filename().u8string());
     const auto root = name == "DISK1" || name == "DISK2" || name == "DISK3"
         ? folder.parent_path() : folder;
     if (root != folder) {
@@ -649,7 +654,7 @@ PictureArchive read_amiga_tiles(const Library& library, const fs::path& path)
     for (unsigned i = 16; i < 32; ++i)
         palette[i] = palette[i - 16];
     const auto folder = fs::absolute(path).parent_path();
-    if (upper(path.filename().string()) != "ALWAYS.TLB") {
+    if (upper(path.filename().u8string()) != "ALWAYS.TLB") {
         auto companion = map_companion(folder, "DISK1", "ALWAYS.TLB");
         if (!companion)
             companion = find_resource(folder.parent_path(), "ALWAYS.TLB");
@@ -854,7 +859,7 @@ PictureArchive read_dark_queen_scenes(const Library& library, const Palette& sys
 
 bool is_tlb_archive(const fs::path& path)
 {
-    return upper(path.extension().string()) == ".TLB";
+    return upper(path.extension().u8string()) == ".TLB";
 }
 
 PictureArchive read_tlb(const fs::path& path)
@@ -864,10 +869,10 @@ PictureArchive read_tlb(const fs::path& path)
     if (library.data.big_endian)
         return read_amiga_tiles(library, path);
     auto palette = default_palette();
-    const auto name = upper(path.filename().string());
+    const auto name = upper(path.filename().u8string());
     if ((name == "TITLE.TLB" || name == "FINAL.TLB") && library.data.tag(12, "HLIB")) {
         const auto folder = fs::absolute(path).parent_path();
-        const auto disk = upper(folder.filename().string());
+        const auto disk = upper(folder.filename().u8string());
         const auto root = disk == "DISK1" || disk == "DISK2" || disk == "DISK3" ? folder.parent_path() : folder;
         if (find_resource(root, "DQK.EXE"))
             return read_dark_queen_scenes(library, dark_queen_palette(folder), name == "TITLE.TLB");
@@ -897,7 +902,7 @@ PictureArchive read_tlb(const fs::path& path)
 
 bool is_geo_glb(const fs::path& path)
 {
-    return upper(path.filename().string()) == "GEO.GLB";
+    return upper(path.filename().u8string()) == "GEO.GLB";
 }
 
 std::vector<DaxRecord> read_hlib_data(const fs::path& path)

@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(GoldBoxExplorerPortable VERSION 0.1.0 LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 add_library(goldbox_pictures pictures.cpp geo.cpp walls.cpp records.cpp save_map.cpp tlb.cpp vace.cpp cmp.cpp
     ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp pc98.cpp xmi.cpp disk_image.cpp)
 target_compile_features(goldbox_pictures PUBLIC cxx_std_17)
@@ -12,6 +16,9 @@ endif()
 
 add_executable(goldbox-inspect inspect.cpp)
 target_link_libraries(goldbox-inspect PRIVATE goldbox_pictures)
+if(MINGW)
+    target_link_options(goldbox-inspect PRIVATE -municode)
+endif()
 install(TARGETS goldbox-inspect RUNTIME DESTINATION .)
 
 option(GOLDBOX_BUILD_GUI "Build the wxWidgets gallery" ON)

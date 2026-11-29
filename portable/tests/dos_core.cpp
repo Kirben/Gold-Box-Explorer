@@ -321,6 +321,17 @@ void tlb(const fs::path& dir)
     check(read_tlb(dir / "CPIC0001.TLB").frames[0].rgba[0] == 10,
           "FRUA combat icon did not load the companion palette");
 
+    const auto unicode = dir / fs::u8path("\xE6\x97\xA5\xE6\x9C\xAC");
+    fs::create_directories(unicode / "disk1");
+    fs::create_directories(unicode / "disk2");
+    write(unicode / fs::u8path("\xE9\x9B\xAA.txt"), {});
+    write(unicode / "disk2" / "dungcom.tlb", tile);
+    const auto icon = unicode / "disk1" / "CPIC0001.TLB";
+    write(icon, tlb_library("TILE", {tlb_image(21, {32, 32, 32, 32})}));
+    write(icon.parent_path() / fs::u8path("\xE9\x9B\xAA.txt"), {});
+    check(read_tlb(icon).frames[0].rgba[0] == 10,
+          "Combat palette lookup failed in lowercase disk folders with Unicode names");
+
     const auto scene_archive = [](unsigned sets) {
         Bytes ids{static_cast<std::uint8_t>(sets), 0};
         std::vector<Bytes> members;
@@ -957,6 +968,14 @@ void vault(const fs::path& dir)
     bytes[14] = 0;
     write(path, bytes);
     check(read_record_rows(path).size() == 1, "Empty vault should still show money and ignore padding");
+    Bytes queen(16 + 3 * 17 * 18);
+    std::copy_n(bytes.begin(), 16, queen.begin());
+    queen[14] = 54;
+    const auto queen_path = dir / "vaultb.dat";
+    write(queen_path, queen);
+    write(dir / "savgamb.qsv", {});
+    check(has_field(read_record_rows(queen_path).front(), {"Steel pieces", "65538"}),
+          "Ambiguous Dark Queen vault did not recognize its lowercase save companion");
     bytes[14] = 51;
     write(path, bytes);
     try {
