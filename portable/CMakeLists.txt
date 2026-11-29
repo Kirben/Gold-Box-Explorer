@@ -4,6 +4,9 @@ project(GoldBoxExplorerPortable VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+    add_compile_options(/utf-8 /permissive-)
+endif()
 
 add_library(goldbox_pictures pictures.cpp geo.cpp walls.cpp records.cpp save_map.cpp tlb.cpp vace.cpp cmp.cpp
     ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp pc98.cpp xmi.cpp disk_image.cpp)
@@ -23,7 +26,7 @@ install(TARGETS goldbox-inspect RUNTIME DESTINATION .)
 
 option(GOLDBOX_BUILD_GUI "Build the wxWidgets gallery" ON)
 if(GOLDBOX_BUILD_GUI)
-    find_package(wxWidgets 3.2 CONFIG QUIET)
+    find_package(wxWidgets 3.2 CONFIG QUIET COMPONENTS core base)
     if(NOT wxWidgets_FOUND)
         find_package(wxWidgets 3.2 MODULE REQUIRED COMPONENTS core base)
         include(${wxWidgets_USE_FILE})

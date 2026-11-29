@@ -329,7 +329,7 @@ RecordRow read_script(DaxRecord record, unsigned slot, std::string game, bool pr
                 constexpr unsigned cell_event = 0xc04f;
                 if (ins.code == 0x2f && ins.args[0].tag == 1 && ins.args[0].value == cell_event &&
                     ins.args[1].tag == 0 && ins.args[1].value == 127 && ins.args[2].tag == 1)
-                    references->cell_event_copies.emplace(base + ins.end, ins.args[2].value);
+                    references->cell_event_copies.emplace(base + static_cast<unsigned>(ins.end), ins.args[2].value);
             }
             if (references && (ins.code == 0x25 || ins.code == 0x26) &&
                 ins.args.size() > 2 && (ins.args[0].tag == 1 || ins.args[0].tag == 3)) {
