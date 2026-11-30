@@ -400,6 +400,37 @@ void geo_glb(const fs::path& dir)
     check(map.rgba[0] == 16 && map.rgba[1] == 64 && map.rgba[3] == 255 &&
           map.rgba[8 * 4] == 32 && map.rgba[8 * 16 * 4] == 192 &&
           map.rgba[(8 * 16 + 8) * 4] == 240, "GEO.GLB tile order, wall mask or palette mismatch");
+
+    const auto frua_folder = dir / "frua";
+    fs::create_directories(frua_folder);
+    Bytes module(322 + 576 * 6);
+    std::copy_n("FORM", 4, module.begin());
+    std::copy_n("AMOD", 4, module.begin() + 8);
+    module[26] = 2;
+    module[27] = 3;
+    std::copy_n("Keep", 4, module.begin() + 142);
+    module[322] = 0x10;
+    module[323] = 0x01; // A side value with no wall kind must remain open.
+    module[322 + 3 * 6 + 4] = 5;
+    const auto frua_path = frua_folder / "GEO.GLB";
+    write(frua_path, tlb_library("DATA", {{2, 0, 4, 0, 1, 0, 7, 0, 1, 0}, module}, true));
+    const auto frua = read_geo_glb(frua_path);
+    check(frua.gallery_count() == 2 && frua.frames[0].id == 4 && frua.frames[1].id == 7 &&
+          frua.frame_labels == std::vector<std::string>{"Keep", "Keep"} &&
+          frua.frames[0].rgba == frua.frames[1].rgba,
+          "FRUA module aliases or map names were lost");
+    const auto& preview = frua.frames[0];
+    check(preview.width == 37 && preview.height == 25 &&
+          preview.rgba[2 * 4] == 235 &&
+          preview.rgba[(6 * preview.width + 12) * 4] == 24 &&
+          preview.rgba[(17 * preview.width + 5) * 4] == 94,
+          "FRUA wall kinds, event placement or grid dimensions are incorrect");
+    module.pop_back();
+    write(frua_path, tlb_library("DATA", {{1, 0, 4, 0, 1, 0}, module}, true));
+    bool rejected = false;
+    try { read_geo_glb(frua_path); }
+    catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "A truncated FRUA module was accepted");
 }
 
 void cmp(const fs::path& dir)
@@ -764,6 +795,16 @@ void item_archives(const fs::path& dir)
     check(templates.size() == 254 && templates[0].name == "Long Sword" &&
           has_field(templates[0], {"Weight", "21"}) && templates[1].name == "Empty template",
           "Wrong late Gold Box item template layout");
+
+    auto death_templates = compact;
+    death_templates.resize(96 * 17);
+    death_templates[95 * 17] = 255;
+    dax(path, 1, death_templates);
+    const auto death_items = read_record_rows(path);
+    check(death_items.size() == 96 && death_items.front().name == "Long Sword" &&
+          has_field(death_items.front(), {"Weight", "21"}) &&
+          death_items.back().name == "Empty template",
+          "Death Knights' 96 templates were misidentified as 102 sixteen-byte items");
 
     Bytes buck(127 * 16);
     buck[0] = 2;

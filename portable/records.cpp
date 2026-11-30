@@ -1,4 +1,5 @@
 #include "records.h"
+#include "geo.h"
 #include "c64.h"
 #include "ecl.h"
 #include "ecl_containers.h"
@@ -880,15 +881,11 @@ std::vector<RecordRow> read_frua_geo(const std::filesystem::path& path)
 {
     const auto bytes = read_record_file(path);
     constexpr unsigned grid = 322, stored_cells = 576, cell_stride = 6;
-    if (bytes.size() < grid + stored_cells * cell_stride)
-        throw std::runtime_error("Truncated FRUA GEO map");
+    const auto map = read_frua_map(bytes);
     const auto* b = bytes.data();
-    const unsigned height = b[26], width = b[27];
-    const auto cells = width * height;
-    if (cells > stored_cells)
-        throw std::runtime_error("Invalid FRUA GEO map dimensions");
-    auto name = fixed_text(b + 142, 16);
-    RecordRow summary{0, 0, name.empty() ? "Map summary" : std::move(name), {}};
+    const unsigned height = map.height, width = map.width;
+    const auto cells = map.cells.size();
+    RecordRow summary{0, 0, map.name.empty() ? "Map summary" : map.name, {}};
     field(summary, "Width", width);
     field(summary, "Height", height);
     const bool overland = b[28] == 255 && b[29] == 255 && b[30] == 255;
@@ -919,7 +916,7 @@ std::vector<RecordRow> read_frua_geo(const std::filesystem::path& path)
     rows.reserve(1 + cells);
     rows.push_back(std::move(summary));
     for (unsigned i = 0; i < cells; ++i) {
-        const auto* cell = b + grid + i * cell_stride;
+        const auto* cell = map.cells[i].data();
         RecordRow row{i + 1, 0, "Cell " + std::to_string(i % width) + ", " + std::to_string(i / width), {}};
         constexpr const char* edges[]{"North", "East", "South", "West"};
         for (unsigned direction = 0; direction < 4; ++direction)
@@ -1877,7 +1874,9 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
         });
         if (block != records.end() && block->bytes.size() == 127 * 16 && fits(16))
             stride = 16;
-        else if (block != records.end() && (block->bytes.size() == 127 * 17 ||
+        // Death Knights supplies 96 templates; 96 * 17 also divides by 16.
+        else if (block != records.end() && (block->bytes.size() == 96 * 17 ||
+                 block->bytes.size() == 127 * 17 ||
                  block->bytes.size() == 254 * 17) && fits(17))
             stride = 17;
         else if (!fits(item_size)) {

@@ -5,6 +5,25 @@
 #include <stdexcept>
 
 namespace goldbox {
+FruaMap read_frua_map(const std::vector<std::uint8_t>& bytes)
+{
+    constexpr unsigned grid = 322, capacity = 576, stride = 6;
+    if (bytes.size() < grid + capacity * stride)
+        throw std::runtime_error("Truncated FRUA GEO map");
+    FruaMap map{bytes[27], bytes[26], {}, {}};
+    const unsigned count = map.width * map.height;
+    if (count > capacity)
+        throw std::runtime_error("Invalid FRUA GEO map dimensions");
+    const auto first = bytes.begin() + 142;
+    map.name.assign(first, std::find(first, first + 16, 0));
+    const auto last = map.name.find_last_not_of(' ');
+    map.name.resize(last == std::string::npos ? 0 : last + 1);
+    map.cells.resize(count);
+    for (unsigned i = 0; i < count; ++i)
+        std::copy_n(bytes.data() + grid + i * stride, stride, map.cells[i].begin());
+    return map;
+}
+
 bool is_geo_archive(const std::filesystem::path& path)
 {
     static const std::regex name(R"(GEO[0-9]*\.DAX)", std::regex::icase);

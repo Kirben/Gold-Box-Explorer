@@ -778,6 +778,50 @@ PictureArchive read_amiga_geo(const Library& maps)
     return result;
 }
 
+PictureArchive read_frua_geo(const Library& maps)
+{
+    PictureArchive result;
+    for (const auto& [id, index] : maps.directory) {
+        if (!index || index >= maps.ids.size())
+            throw std::runtime_error("Invalid FRUA GEO area index");
+        const auto area = maps.item(index);
+        if (area.size < 16 || !area.tag(0, "FORM") || !area.tag(8, "AMOD"))
+            throw std::runtime_error("Expected a FRUA FORM/AMOD area");
+        const auto map = read_frua_map(Bytes(area.data, area.data + area.size));
+        if (!map.width || !map.height)
+            throw std::runtime_error("Invalid FRUA GEO map dimensions");
+        constexpr unsigned scale = 12;
+        Frame frame{id, 0, map.width * scale + 1, map.height * scale + 1, {}};
+        frame.rgba.resize(frame.width * frame.height * 4);
+        const Color background{24,24,24,255}, wall{235,235,235,255}, event{94,180,130,255};
+        const auto paint = [&](unsigned x, unsigned y, const Color& color) {
+            std::copy(color.begin(), color.end(), frame.rgba.data() + (y * frame.width + x) * 4);
+        };
+        for (unsigned y = 0; y < frame.height; ++y)
+            for (unsigned x = 0; x < frame.width; ++x)
+                paint(x, y, background);
+        for (std::size_t i = 0; i < map.cells.size(); ++i) {
+            const unsigned x = static_cast<unsigned>(i % map.width) * scale;
+            const unsigned y = static_cast<unsigned>(i / map.width) * scale;
+            const auto& cell = map.cells[i];
+            // FRUA stores the wall kind in the high nibble of each edge.
+            for (unsigned dot = 0; dot <= scale; ++dot) {
+                if (cell[0] >> 4) paint(x + dot, y, wall);
+                if (cell[1] >> 4) paint(x + scale, y + dot, wall);
+                if (cell[2] >> 4) paint(x + dot, y + scale, wall);
+                if (cell[3] >> 4) paint(x, y + dot, wall);
+            }
+            if (cell[4])
+                for (unsigned dy = 5; dy < 8; ++dy)
+                    for (unsigned dx = 5; dx < 8; ++dx)
+                        paint(x + dx, y + dy, event);
+        }
+        result.frame_labels.push_back(map.name.empty() ? "Map " + std::to_string(id) : map.name);
+        result.frames.push_back(std::move(frame));
+    }
+    return result;
+}
+
 Palette dark_queen_palette(const fs::path& folder)
 {
     auto palette = default_palette();
@@ -943,6 +987,13 @@ PictureArchive read_geo_glb(const fs::path& path)
         throw std::runtime_error("Expected a GEO.GLB map directory");
     if (maps.data.big_endian)
         return read_amiga_geo(maps);
+
+    const auto first_index = maps.directory.front().second;
+    if (!first_index || first_index >= maps.ids.size())
+        throw std::runtime_error("Invalid GEO.GLB area index");
+    const auto first = maps.item(first_index);
+    if (first.size >= 16 && first.tag(0, "FORM") && first.tag(8, "AMOD"))
+        return read_frua_geo(maps);
 
     const auto folder = fs::absolute(path).parent_path();
     const auto tile_path = map_companion(folder, "DISK2", "TOPVIEW.TLB");

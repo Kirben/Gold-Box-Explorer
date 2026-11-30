@@ -3,6 +3,7 @@
 #include "dax.h"
 
 #include <array>
+#include <string>
 #include <string_view>
 
 namespace goldbox {
@@ -17,6 +18,14 @@ struct GeoCell {
 
 using GeoMap = std::array<GeoCell, map_side * map_side>;
 
+struct FruaMap {
+    unsigned width;
+    unsigned height;
+    std::string name;
+    std::vector<std::array<std::uint8_t, 6>> cells;
+};
+
+FruaMap read_frua_map(const std::vector<std::uint8_t>& bytes);
 bool is_geo_archive(const std::filesystem::path& path);
 bool has_geo_trailer(const std::vector<DaxRecord>& records);
 std::string_view geo_map_name(const DaxRecord& record);
