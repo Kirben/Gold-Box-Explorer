@@ -49,6 +49,81 @@ void dax(const fs::path& path, std::uint8_t id, const Bytes& data)
 
 void pictures(const fs::path& dir)
 {
+    // Zero-sized records carry display state, not image pixels.
+    const auto palette_path = dir / "OVER.DAX";
+    Bytes palette(798);
+    palette[6] = 1;
+    palette[8] = 32;
+    palette[9] = 223;
+    palette[10] = 63;
+    palette[682] = 0xa3;
+    palette[794] = 1;
+    palette[795] = 7;
+    dax(palette_path, 1, palette);
+    const auto palette_art = read_pictures(palette_path);
+    check(palette_art.skipped_ids.empty() && palette_art.frames.size() == 1 &&
+          palette_art.frames[0].width == 256 && palette_art.frames[0].height == 224 &&
+          palette_art.frames[0].rgba[0] == 252 &&
+          palette_art.information.find("32: RGB6 63 0 0  EGA 10") != std::string::npos &&
+          palette_art.information.find("33: RGB6 0 0 0  EGA 3") != std::string::npos &&
+          palette_art.information.find("1 7 0 0") != std::string::npos,
+          "Treasures palette, EGA nibble order or control bytes changed");
+    const auto mapping_path = dir / "COMSPR.DAX";
+    Bytes mapping(58);
+    mapping[8] = 1;
+    mapping[9] = 15;
+    mapping[10] = 0xe4;
+    mapping[18] = 0x21;
+    mapping[34] = 0xa5;
+    dax(mapping_path, 254, mapping);
+    const auto mapping_art = read_pictures(mapping_path);
+    check(mapping_art.skipped_ids.empty() && mapping_art.frames.size() == 1 &&
+          mapping_art.frames[0].rgba[0] == 80 &&
+          mapping_art.frames[0].rgba[8 * 16 * 4] == 160 &&
+          mapping_art.information.find("CGA map: 0 1 2 3") != std::string::npos &&
+          mapping_art.information.find("EGA map: 1 2") != std::string::npos,
+          "Gateway packed RGB palette or display maps changed");
+    const auto border_path = dir / "BORD.DAX";
+    Bytes layout(581, 0xff), effects(160 * 38), names(255 * 21);
+    layout[0] = 5;
+    layout[1] = 0xfe;
+    layout.back() = 0xfe;
+    effects[0] = 7;
+    std::copy_n("Blessed", 7, effects.begin() + 1);
+    effects[159 * 38] = 1;
+    effects[159 * 38 + 1] = 'Z';
+    names[254 * 21] = 4;
+    std::copy_n("Last", 4, names.begin() + 254 * 21 + 1);
+    const auto border_file = [&] {
+        Bytes file(2 + 4 * 9);
+        file[0] = 4 * 9;
+        unsigned entry = 2, offset = 0;
+        for (const auto& record : std::vector<std::pair<unsigned, Bytes>>{
+                 {1, palette}, {7, layout}, {9, effects}, {10, names}}) {
+            file[entry] = static_cast<std::uint8_t>(record.first);
+            for (unsigned i = 0; i < 4; ++i)
+                file[entry + 1 + i] = static_cast<std::uint8_t>(offset >> (i * 8));
+            file[entry + 7] = static_cast<std::uint8_t>(record.second.size());
+            file[entry + 8] = static_cast<std::uint8_t>(record.second.size() >> 8);
+            file.insert(file.end(), record.second.begin(), record.second.end());
+            offset += static_cast<unsigned>(record.second.size());
+            entry += 9;
+        }
+        return file;
+    };
+    write(border_path, border_file());
+    const auto border_art = read_pictures(border_path);
+    check(border_art.skipped_ids.empty() && border_art.frames.size() == 1 &&
+          border_art.information.find("1: Blessed") != std::string::npos &&
+          border_art.information.find("160: Z") != std::string::npos &&
+          border_art.information.find("255: Last") != std::string::npos &&
+          border_art.information.find("Offset $0: 5 END") != std::string::npos &&
+          border_art.information.find("SKIP") != std::string::npos,
+          "Treasures border streams or one-based Pascal name tables changed");
+    effects[0] = 38; // A Pascal string may not consume the next record.
+    write(border_path, border_file());
+    check(read_pictures(border_path).skipped_ids == std::vector<unsigned>{9},
+          "Invalid Pascal string length accepted as an effect-name table");
     auto repeat = [](Bytes& packed, unsigned count, unsigned value) {
         packed.push_back(static_cast<std::uint8_t>(256 - count));
         packed.push_back(static_cast<std::uint8_t>(value));

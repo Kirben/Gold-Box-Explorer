@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <regex>
+#include <sstream>
 #include <stdexcept>
 
 namespace goldbox {
@@ -183,6 +184,114 @@ bool decode_vga_indexed(const Bytes& data, unsigned id, std::vector<Frame>& out)
         }
         out.push_back(std::move(frame));
     }
+    return true;
+}
+
+// Gateway Blit.ReadPaletteInfo; Treasures Blit.PreparePic and Border.DrawBorderRow/Column.
+bool decode_picture_information(const Bytes& data, unsigned id, const std::string& filename,
+                                PictureArchive& archive)
+{
+    std::ostringstream text;
+    text << "Record $" << std::hex << std::uppercase << id << std::dec << '\n';
+    std::vector<Color> colors;
+    unsigned first = 0;
+    static const std::regex border_name(R"(BORD\.DAX)", std::regex::icase);
+    const bool bord = std::regex_match(filename, border_name);
+    if (bord && ((id == 9 && data.size() == 160 * 38) || (id == 10 && data.size() == 255 * 21))) {
+        const unsigned stride = id == 9 ? 38 : 21;
+        for (std::size_t p = 0; p < data.size(); p += stride)
+            if (data[p] >= stride) return false;
+        text << (id == 9 ? "Effect names (IDs 1-160)" : "Item-name components (IDs 1-255)") << '\n';
+        for (std::size_t p = 0; p < data.size(); p += stride) {
+            text << p / stride + 1 << ": ";
+            text.write(reinterpret_cast<const char*>(data.data() + p + 1), data[p]);
+            text << '\n';
+        }
+    } else if (bord && id == 7 && data.size() == 581 && data.back() == 0xfe) {
+        text << "Border tile streams: FE = end; FF = skip; other bytes = tile indices.\n";
+        bool start = true;
+        for (std::size_t p = 0; p < data.size(); ++p) {
+            if (start) text << "Offset $" << std::hex << p << ": ";
+            start = data[p] == 0xfe;
+            if (start) text << "END\n";
+            else if (data[p] == 0xff) text << "SKIP ";
+            else text << std::dec << unsigned(data[p]) << ' ';
+        }
+    } else if (data.size() >= 10 && std::all_of(data.begin(), data.begin() + 6,
+                                             [](auto b) { return b == 0; })) {
+        const unsigned count = data[9] + 1;
+        const std::size_t palette_end = 10 + count * 3;
+        if (data[8] + count <= 256 && data.size() == palette_end + count / 2 + 4 &&
+            count % 2 == 0 &&
+            std::all_of(data.begin() + 10, data.begin() + palette_end,
+                        [](auto c) { return c < 64; })) {
+            first = data[8];
+            text << "VGA palette; first slot " << first << ", " << count << " colours\n";
+            for (unsigned i = 0; i < count; ++i) {
+                Color c{0,0,0,255};
+                text << first + i << ": RGB6 ";
+                for (unsigned ch = 0; ch < 3; ++ch) {
+                    text << unsigned(data[10 + i * 3 + ch]) << ' ';
+                    c[ch] = data[10 + i * 3 + ch] * 4;
+                }
+                const auto packed = data[palette_end + i / 2];
+                text << " EGA " << ((packed >> (i % 2 ? 0 : 4)) & 15) << '\n';
+                colors.push_back(c);
+            }
+            text << "Palette cycle/control bytes:";
+            for (std::size_t p = data.size() - 4; p < data.size(); ++p)
+                text << ' ' << unsigned(data[p]);
+            text << '\n';
+        } else {
+            const auto flags = data[9];
+            const std::size_t expected = 10 + ((flags & 1) ? 8 : 0) +
+                ((flags & 2) ? 16 : 0) + ((flags & 8) ? 24 : 0);
+            if ((flags & 0xf0) || !(flags & 8) || data.size() != expected) return false;
+            text << "Packed 32-colour header; flags $" << std::hex << unsigned(flags) << std::dec << '\n';
+            std::size_t p = 10;
+            for (unsigned bit : {1u, 2u}) {
+                if (!(flags & bit)) continue;
+                text << (bit == 1 ? "CGA map:" : "EGA map:");
+                for (unsigned i = 0; i < 32; ++i)
+                    text << ' ' << ((data[p + i / (bit == 1 ? 4 : 2)] >>
+                        ((i % (bit == 1 ? 4 : 2)) * (bit == 1 ? 2 : 4))) & (bit == 1 ? 3 : 15));
+                text << '\n';
+                p += bit == 1 ? 8 : 16;
+            }
+            first = 16;
+            text << "Packed RGB4 colours 16-31 (game retains default VGA slots 16 and 17):\n";
+            for (unsigned i = 0; i < 16; ++i) {
+                Color c{0,0,0,255};
+                text << i + 16 << ':';
+                for (unsigned ch = 0; ch < 3; ++ch) {
+                    const auto value = (data[p + (i % 8) * 3 + ch] >> (i >= 8 ? 4 : 0)) & 15;
+                    text << ' ' << value;
+                    c[ch] = value * 16;
+                }
+                colors.push_back(c);
+                text << '\n';
+            }
+        }
+    } else return false;
+    if (!colors.empty()) {
+        constexpr unsigned swatch = 16, columns = 16;
+        Frame frame{id, 0, columns * swatch,
+            static_cast<unsigned>((colors.size() + columns - 1) / columns) * swatch, {}};
+        frame.rgba.resize(frame.width * frame.height * 4);
+        for (unsigned y = 0; y < frame.height; ++y)
+            for (unsigned x = 0; x < frame.width; ++x) {
+                const auto i = y / swatch * columns + x / swatch;
+                const Color c = i < colors.size() ? colors[i] : Color{0,0,0,255};
+                std::copy(c.begin(), c.end(), frame.rgba.data() + (y * frame.width + x) * 4);
+            }
+        archive.frame_labels.resize(archive.frames.size());
+        std::ostringstream label;
+        label << "Palette $" << std::hex << std::uppercase << id << std::dec
+              << " (slots " << first << '-' << first + colors.size() - 1 << ')';
+        archive.frame_labels.push_back(label.str());
+        archive.frames.push_back(std::move(frame));
+    }
+    archive.information += text.str() + '\n';
     return true;
 }
 
@@ -560,6 +669,8 @@ PictureArchive read_pictures(const std::filesystem::path& path)
         if (!record.stored_size)
             continue;
         const auto& block = record.bytes;
+        if (decode_picture_information(block, record.id, filename, archive))
+            continue;
         if (decode_ega_animation(block, record.id, archive, xor_frames, play_pictures, encounter))
             continue;
         const auto first = archive.frames.size();

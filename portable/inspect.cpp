@@ -86,6 +86,8 @@ int inspect(const std::vector<std::filesystem::path>& args)
                 : vace ? goldbox::read_vace(args[arg]) : goldbox::read_pictures(args[arg]);
             std::cout << args[arg].u8string() << ": " << archive.gallery_count()
                       << (glb ? " maps" : packwall ? " wall sets" : " frames");
+            if (!archive.information.empty())
+                std::cout << " (decoded record information available)";
             if (!archive.skipped_ids.empty()) {
                 std::cout << " (skipped record IDs:";
                 for (const auto id : archive.skipped_ids)

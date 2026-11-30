@@ -32,6 +32,7 @@ struct PictureArchive {
     std::size_t playback_only_frames = 0; // Synthetic frames appended after the gallery frames.
     std::vector<unsigned> partial_ids;
     std::vector<std::string> frame_labels;
+    std::string information; // Decoded non-image records in mixed picture banks.
     std::size_t gallery_count() const { return frames.size() - playback_only_frames; }
 };
 

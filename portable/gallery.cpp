@@ -521,6 +521,9 @@ public:
         play_ = new wxButton(panel, wxID_ANY, "Play");
         play_->Hide();
         controls->Add(play_, 0, wxRIGHT, 8);
+        information_button_ = new wxButton(panel, wxID_ANY, "Record information");
+        information_button_->Hide();
+        controls->Add(information_button_, 0, wxRIGHT, 8);
         map_controls_ = new wxPanel(content);
         auto* map_controls_layout = new wxBoxSizer(wxVERTICAL);
         facing_ = new wxChoice(map_controls_, wxID_ANY);
@@ -680,6 +683,18 @@ public:
             render();
         });
         play_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_playback(); });
+        information_button_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            wxDialog dialog(this, wxID_ANY, "Decoded record information", wxDefaultPosition,
+                            FromDIP(wxSize(760, 600)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+            auto* layout = new wxBoxSizer(wxVERTICAL);
+            auto* text = new wxTextCtrl(&dialog, wxID_ANY, wxString::FromUTF8(information_),
+                wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE | wxTE_READONLY | wxHSCROLL);
+            text->SetFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE));
+            layout->Add(text, 1, wxEXPAND | wxALL, 8);
+            layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxALIGN_RIGHT | wxALL, 8);
+            dialog.SetSizer(layout);
+            dialog.ShowModal();
+        });
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
             const auto* clip = selected_clip();
             if (active_ && clip) {
@@ -1187,6 +1202,8 @@ private:
     {
         reset_playback();
         clips_.clear();
+        information_.clear();
+        information_button_->Hide();
         pictures_->Clear();
         frames_.clear();
         hex_->clear();
@@ -1303,11 +1320,14 @@ private:
                 if (archive.frames.empty())
                     throw std::runtime_error("Archive contains no supported images");
                 const auto count = archive.gallery_count();
+                information_ = std::move(archive.information);
+                information_button_->Show(!information_.empty());
                 frames_ = std::move(archive.frames);
                 clips_ = std::move(archive.clips);
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto& frame = frames_[i];
-                    const auto label = i < archive.frame_labels.size() ? wxString::FromUTF8(archive.frame_labels[i])
+                    const auto label = i < archive.frame_labels.size() && !archive.frame_labels[i].empty()
+                        ? wxString::FromUTF8(archive.frame_labels[i])
                         : glb ? wxString::Format("Map %u", frame.id)
                         : packwall ? wxString::Format("Wall set %u", frame.id)
                         : cmp && count > 1 ? wxString::Format("Tile %u", frame.id)
@@ -1572,6 +1592,8 @@ private:
     wxListBox* pictures_;
     wxChoice* zoom_;
     wxButton* play_;
+    wxButton* information_button_;
+    std::string information_;
     wxChoice* facing_;
     wxPanel* map_controls_;
     std::array<wxButton*, 4> map_navigation_{};
