@@ -8,6 +8,7 @@
 #include "pc98.h"
 #include "tlb.h"
 #include "xmi.h"
+#include "buck_music.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1040,12 +1041,15 @@ std::vector<RecordRow> read_countdown_ships(const std::filesystem::path& path)
     const auto records = read_dax(path);
     if (records.empty())
         throw std::runtime_error("No Countdown ship records in SHIPS2.DAX");
+    const bool mixed = upper(path.filename().u8string()) == "SHIPS.DAX";
     std::vector<RecordRow> rows;
     rows.reserve(records.size());
     for (const auto& record : records) {
+        if (mixed && (record.id < 40 || record.id > 50))
+            continue;
         if (record.bytes.size() != 108 || record.bytes.front() > 15)
             throw std::runtime_error("Invalid 108-byte Countdown ship record");
-        // The Amiga SHIPS2 archive preserves both the DOS directory and little-endian ship words.
+        // DOS SHIPS and Amiga SHIPS2 preserve this 108-byte little-endian structure.
         const auto* b = record.bytes.data();
         auto name = name_at(b, 15);
         RecordRow row{record.id, 0, name.empty() ? "Ship " + std::to_string(record.id) : std::move(name), {}};
@@ -1666,7 +1670,8 @@ RecordKind record_kind(const std::filesystem::path& path)
         return RecordKind::c64;
     const auto name = upper(path.filename().u8string());
     if (name == "LUCK.DAX" || name == "LUCK.GLB") return RecordKind::luck;
-    if (name == "SHIPS2.DAX") return RecordKind::countdown_ships;
+    if (name == "SHIPS.DAX" || name == "SHIPS2.DAX") return RecordKind::countdown_ships;
+    if (name == "MUSIC.DAX" && is_buck_music(path)) return RecordKind::buck_music;
     if (name == "ITEMS" || name == "ITEMS.1") return RecordKind::base_items;
     if (name == "ITEM.DAT" || name == "ITEMS.DAT") return RecordKind::frua_items;
     if (name == "GAME001.DAT") return RecordKind::frua_design;
@@ -1764,6 +1769,8 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
         return read_luck(path);
     if (kind == RecordKind::countdown_ships)
         return read_countdown_ships(path);
+    if (kind == RecordKind::buck_music)
+        return read_buck_music(path);
     if (kind == RecordKind::ecl)
         return read_ecl_rows(path);
     if (kind == RecordKind::c64)

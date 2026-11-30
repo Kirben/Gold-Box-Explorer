@@ -46,7 +46,8 @@ int inspect(const std::vector<std::filesystem::path>& args)
                     std::cout << save.visited->count() << " visited cells\n";
                 continue;
             }
-            if (goldbox::record_kind(args[arg]) != goldbox::RecordKind::none) {
+            if (goldbox::record_kind(args[arg]) != goldbox::RecordKind::none &&
+                !goldbox::is_picture_archive(args[arg])) {
                 const auto rows = goldbox::read_record_rows(args[arg]);
                 std::cout << args[arg].u8string() << ": " << rows.size() << " decoded rows\n";
                 for (const auto& row : rows) {

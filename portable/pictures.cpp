@@ -2,6 +2,7 @@
 #include "amiga_pictures.h"
 #include "dax.h"
 #include "pc98.h"
+#include "records.h"
 
 #include <algorithm>
 #include <array>
@@ -150,7 +151,7 @@ bool decode_picture(const Bytes& data, unsigned id, unsigned header, std::vector
     return true;
 }
 
-bool decode_vga_indexed(const Bytes& data, unsigned id, std::vector<Frame>& out)
+bool decode_vga_indexed(const Bytes& data, unsigned id, std::vector<Frame>& out, int transparent = -1)
 {
     if (data.size() < 20)
         return false;
@@ -179,7 +180,9 @@ bool decode_vga_indexed(const Bytes& data, unsigned id, std::vector<Frame>& out)
     for (unsigned i = 0; i < count; ++i) {
         Frame frame{id, i, width, height, Bytes(frame_size * 4)};
         for (unsigned pixel = 0; pixel < frame_size; ++pixel) {
-            const auto& color = palette[data[start + i * frame_size + pixel]];
+            auto color = palette[data[start + i * frame_size + pixel]];
+            if (data[start + i * frame_size + pixel] == transparent)
+                color[3] = 0;
             std::copy(color.begin(), color.end(), frame.rgba.data() + pixel * 4);
         }
         out.push_back(std::move(frame));
@@ -587,7 +590,7 @@ bool is_picture_archive(const std::filesystem::path& path)
         R"((8X8D|BACK|BIGPIC|BODY|BORDERS?|COMSPR|CPIC|DUNGCOM|HEAD|HITEK|LOTEK|MARSCOM|PIC|RANDCOM|SHIPS|SKY|SPACETVL|SPRIT|VENUSCOM|WILDCOM)[0-9]*\.DAA)",
         std::regex::icase);
     static const std::regex name(
-        R"(((PIC|SPRIT)[0-9]*[A-Z]?|(8X8D|BACK|BACPAC|BIGPIC|BODY|BORD(ERS?)?|CBODY|CHEAD|COMSPR|CPIC|CURSOR|DUNGCOM|FINAL|HEAD|ICON|OVER|RANDCOM|SKY|SKYGRND|SQRPACI|TILES|TITLE|WILDCOM)[0-9]*)\.DAX)",
+        R"((SHIPS|(PIC|SPRIT)[0-9]*[A-Z]?|(8X8D|BACK|BACPAC|BIGPIC|BODY|BORD(ERS?)?|CBODY|CHEAD|CHARS|COMSPR|CPIC|CURSOR|DUNGCOM|FINAL|HEAD|HITEK|ICON|LOTEK|MARSCOM|OVER|RANDCOM|SKY|SKYGRND|SQRPACI|TILES|TITLE|VENUSCOM|WILDCOM)[0-9]*)\.DAX)",
         std::regex::icase);
     const auto file = path.filename().u8string();
     return std::regex_match(file, name) || std::regex_match(file, daa);
@@ -662,12 +665,26 @@ PictureArchive read_pictures(const std::filesystem::path& path)
     const bool xor_frames = play_pictures || ending;
     const bool encounter = std::regex_match(filename, sprites);
     const bool mono_tiles = std::regex_match(filename, tiles);
+    const bool characters = std::regex_match(filename, std::regex("CHARS\\.DAX", std::regex::icase));
+    const bool ships = std::regex_match(filename, std::regex("SHIPS\\.DAX", std::regex::icase));
+    const bool terrain = std::regex_match(filename,
+        std::regex("(HITEK|LOTEK|MARSCOM|VENUSCOM)\\.DAX", std::regex::icase));
     const auto records = read_dax(path);
     if (!records.empty() && records.front().pc98)
         return read_pc98_pictures(path, records);
+    if (ships) {
+        for (const auto& row : read_record_rows(path)) {
+            archive.information += "Record " + std::to_string(row.id) + ": " + row.name + '\n';
+            for (const auto& field : row.fields)
+                archive.information += field.first + ": " + field.second + '\n';
+            archive.information += '\n';
+        }
+    }
     for (const auto& record : records) {
         if (!record.stored_size)
             continue;
+        if (ships && record.id >= 40 && record.id <= 50 && record.bytes.size() == 108)
+            continue; // Native ship statistics, exposed by Record information.
         const auto& block = record.bytes;
         if (decode_picture_information(block, record.id, filename, archive))
             continue;
@@ -680,10 +697,28 @@ PictureArchive read_pictures(const std::filesystem::path& path)
             continue;
         }
         if (!decode_picture(block, record.id, 5, archive.frames) &&
-            !decode_vga_indexed(block, record.id, archive.frames) &&
+            !decode_vga_indexed(block, record.id, archive.frames, characters ? 8 :
+                ships && record.id >= 11 && record.id <= 38 && record.id != 27 ? 0 : -1) &&
             !decode_picture(block, record.id, 0, archive.frames) &&
             !(mono_tiles && decode_mono_tiles(block, record.id, archive.frames)))
             archive.skipped_ids.push_back(record.id);
+    }
+    if (characters || terrain || ships) {
+        archive.frame_labels.resize(archive.frames.size());
+        for (std::size_t i = 0; i < archive.frames.size(); ++i) {
+            const auto& frame = archive.frames[i];
+            auto& label = archive.frame_labels[i];
+            if (!label.empty()) continue;
+            if (characters)
+                label = "Icon " + std::to_string(frame.id & 127) + " - frame " +
+                    std::to_string((frame.id >= 128 ? 2 : 1));
+            else if (terrain)
+                label = "Terrain tile " + std::to_string(frame.index);
+            else
+                label = frame.id < 5 ? "Ship portrait " + std::to_string(frame.id) :
+                    frame.id == 128 ? "Orbit map backdrop" :
+                    "Ship combat artwork " + std::to_string(frame.id);
+        }
     }
     if (archive.frames.empty())
         throw std::runtime_error("The archive contains no supported picture frames");

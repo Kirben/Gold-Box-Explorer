@@ -47,6 +47,26 @@ void dax(const fs::path& path, std::uint8_t id, const Bytes& data)
     write(path, bytes);
 }
 
+void dax_bank(const fs::path& path, const std::vector<std::pair<unsigned, Bytes>>& records)
+{
+    Bytes bytes(2 + records.size() * 9);
+    const auto table = records.size() * 9;
+    bytes[0] = static_cast<std::uint8_t>(table);
+    bytes[1] = static_cast<std::uint8_t>(table >> 8);
+    unsigned entry = 2, offset = 0;
+    for (const auto& record : records) {
+        bytes[entry] = static_cast<std::uint8_t>(record.first);
+        for (unsigned i = 0; i < 4; ++i)
+            bytes[entry + 1 + i] = static_cast<std::uint8_t>(offset >> (i * 8));
+        bytes[entry + 7] = static_cast<std::uint8_t>(record.second.size());
+        bytes[entry + 8] = static_cast<std::uint8_t>(record.second.size() >> 8);
+        bytes.insert(bytes.end(), record.second.begin(), record.second.end());
+        offset += static_cast<unsigned>(record.second.size());
+        entry += 9;
+    }
+    write(path, bytes);
+}
+
 void pictures(const fs::path& dir)
 {
     // Zero-sized records carry display state, not image pixels.
@@ -775,6 +795,109 @@ Bytes item()
 bool has_field(const RecordRow& row, const Field& field)
 {
     return std::find(row.fields.begin(), row.fields.end(), field) != row.fields.end();
+}
+
+void buck(const fs::path& dir)
+{
+    const auto indexed = [](unsigned count, unsigned first, unsigned colors) {
+        const unsigned start = 10 + colors * 3 + colors / 2 + 4;
+        Bytes b(start + 24 * 24 * count);
+        b[0] = 24;
+        b[1] = 3;
+        b[6] = static_cast<std::uint8_t>(count);
+        b[8] = static_cast<std::uint8_t>(first);
+        b[9] = static_cast<std::uint8_t>(colors - 1);
+        b[10] = 63;
+        b[14] = 30;
+        std::fill(b.begin() + start, b.end(), static_cast<std::uint8_t>(first));
+        return b;
+    };
+    auto icon = indexed(1, 96, 48);
+    icon[icon.size() - 576] = 8;
+    const auto chars_path = dir / "CHARS.DAX";
+    dax_bank(chars_path, {{0, icon}, {128, icon}});
+    const auto icons = read_pictures(chars_path);
+    check(is_picture_archive(chars_path) && icons.skipped_ids.empty() && icons.frames.size() == 2 &&
+          icons.frames[0].width == 24 && icons.frames[0].height == 24 &&
+          icons.frames[0].rgba[3] == 0 && icons.frames[0].rgba[4] == 252 &&
+          icons.frames[0].rgba[7] == 255 && icons.frames[1].id == 128 &&
+          icons.frame_labels[1] == "Icon 0 - frame 2",
+          "Buck Rogers character icons lost frame pairing, colour or key-8 transparency");
+    auto tiles = indexed(2, 32, 32);
+    std::fill(tiles.end() - 576, tiles.end(), 33);
+    for (const auto* name : {"HITEK.DAX", "LOTEK.DAX", "MARSCOM.DAX", "VENUSCOM.DAX"}) {
+        const auto path = dir / name;
+        dax(path, 1, tiles);
+        const auto terrain = read_pictures(path);
+        check(is_picture_archive(path) && terrain.frames.size() == 2 && terrain.skipped_ids.empty() &&
+              terrain.frames[0].rgba[0] == 252 && terrain.frames[1].rgba[1] == 120 &&
+              terrain.frame_labels[1] == "Terrain tile 1",
+              "Buck Rogers terrain tile stride, palette or filename dispatch changed");
+    }
+    auto ship_image = indexed(1, 0, 16);
+    Bytes ship(108);
+    ship[0] = 5;
+    std::copy_n("Adder", 5, ship.begin() + 1);
+    ship[16] = 150;
+    ship[55] = 255;
+    ship[60] = 0x83;
+    ship[61] = 3;
+    ship[62] = 2;
+    const auto ships_path = dir / "SHIPS.DAX";
+    dax_bank(ships_path, {{0, ship_image}, {11, ship_image}, {27, ship_image}, {41, ship}});
+    const auto ships = read_pictures(ships_path);
+    const auto fleet = read_record_rows(ships_path);
+    check(ships.frames.size() == 3 && ships.skipped_ids.empty() && fleet.size() == 1 &&
+          fleet[0].name == "Adder" && has_field(fleet[0], {"Tonnage", "150"}) &&
+          has_field(fleet[0], {"Reaction", "-1"}) &&
+          ships.information.find("Gyrocannon (crew)") != std::string::npos &&
+          ships.frames[0].rgba[3] == 255 && ships.frames[1].rgba[3] == 0 &&
+          ships.frames[2].rgba[3] == 255 && !is_picture_archive("SHIPS2.DAX"),
+          "Mixed SHIPS artwork, native masking, statistics or Amiga SHIPS2 dispatch changed");
+
+    // Minimal GLBR followed by SLBR: one song, one voice, fixed 14-byte header.
+    Bytes bank(12 + 14 + 14 + 10);
+    const auto set = [&](std::size_t p, unsigned value) {
+        bank[p] = static_cast<std::uint8_t>(value >> 8);
+        bank[p + 1] = static_cast<std::uint8_t>(value);
+    };
+    std::copy_n("GLBR", 4, bank.begin());
+    set(6, 12);
+    std::copy_n("SLBR", 4, bank.begin() + 12);
+    set(18, static_cast<unsigned>(bank.size() - 12));
+    bank[20] = 1;
+    set(24, 24);
+    set(26, 23040);
+    bank[28] = 127;
+    bank[29] = 1;
+    set(32, 10);
+    const Bytes events{0x81,0,60,0x43,0x80,3,0x84,0,0xff,0xff};
+    std::copy(events.begin(), events.end(), bank.begin() + 40);
+    const Bytes driver{0x55,0x8b,0xec,0x1e,0x06,0x8c,0xc8,0x05,0xaf,0x02};
+    const auto music_path = dir / "MUSIC.DAX";
+    dax_bank(music_path, {{1, driver}, {2, bank}});
+    check(record_kind(music_path) == RecordKind::buck_music, "Buck Rogers music driver was not recognized");
+    const auto score = read_record_rows(music_path);
+    check(score.size() == 8 && score[3].name == "Silence voice" && score[4].name == "Note 60" &&
+          has_field(score[4], {"Duration units (driver)", "3360"}) &&
+          has_field(score[4], {"Sustain flag", "1"}) && score[5].name == "Rest" &&
+          score[6].name == "Reset volume to 127" && score[7].name == "End voice",
+          "Buck Rogers SLBR directory, event order or native duration decoding changed");
+    bank.back() = 0;
+    bank[bank.size() - 2] = 60;
+    dax_bank(music_path, {{1, driver}, {2, bank}});
+    bool rejected = false;
+    try { read_record_rows(music_path); }
+    catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "Unterminated Buck Rogers music voice was accepted");
+    bank[32] = 0xff;
+    dax_bank(music_path, {{1, driver}, {2, bank}});
+    rejected = false;
+    try { read_record_rows(music_path); }
+    catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "Out-of-range Buck Rogers voice offset was accepted");
+    dax(music_path, 1, Bytes{1,2,3});
+    check(record_kind(music_path) == RecordKind::none, "Other games' music banks were misclassified");
 }
 
 void records(const fs::path& dir)
@@ -1778,6 +1901,7 @@ int main(int argc, char** argv)
         else if (name == "geo") geo(dir);
         else if (name == "walls") walls(dir);
         else if (name == "records") records(dir);
+        else if (name == "buck") buck(dir);
         else if (name == "saves") saves(dir);
         else throw std::runtime_error("Unknown DOS regression test");
     } catch (const std::exception& error) {
