@@ -9,6 +9,7 @@
 #include "tlb.h"
 #include "xmi.h"
 #include "buck_music.h"
+#include "hillsfar_quest.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1669,6 +1670,8 @@ RecordKind record_kind(const std::filesystem::path& path)
     if (is_c64_record(path))
         return RecordKind::c64;
     const auto name = upper(path.filename().u8string());
+    static const std::regex hillsfar_quest(R"(Q[1-9A-C]\.BIN)");
+    if (std::regex_match(name, hillsfar_quest)) return RecordKind::hillsfar_quest;
     if (name == "LUCK.DAX" || name == "LUCK.GLB") return RecordKind::luck;
     if (name == "SHIPS.DAX" || name == "SHIPS2.DAX") return RecordKind::countdown_ships;
     if (name == "MUSIC.DAX" && is_buck_music(path)) return RecordKind::buck_music;
@@ -1771,6 +1774,8 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
         return read_countdown_ships(path);
     if (kind == RecordKind::buck_music)
         return read_buck_music(path);
+    if (kind == RecordKind::hillsfar_quest)
+        return read_hillsfar_quest(path);
     if (kind == RecordKind::ecl)
         return read_ecl_rows(path);
     if (kind == RecordKind::c64)

@@ -797,6 +797,67 @@ bool has_field(const RecordRow& row, const Field& field)
     return std::find(row.fields.begin(), row.fields.end(), field) != row.fields.end();
 }
 
+void hillsfar_quests(const fs::path& dir)
+{
+    const auto path = dir / "Qa.bin";
+    Bytes code;
+    constexpr unsigned operand_sizes[]{2,0,2,2,4,2,3,3,3,2,3,3,0,0,2,3,3,3,3,3,3,3,3,4,3,3,0,0,5,1,1,0,0,0};
+    for (int op = -34; op < 0; ++op) {
+        code.push_back(static_cast<std::uint8_t>(256 + op));
+        const auto start = code.size();
+        code.resize(start + operand_sizes[op + 34]);
+        const bool branch = op == -34 || op == -32 || op == -30 || op == -29 ||
+            (op >= -28 && op <= -26) || op == -24 || op == -23 || op == -20 || (op >= -19 && op <= -9);
+        if (branch) code[code.size() - 2] = 4;
+        if (op == -31) { code[start] = 0xfe; code[start + 1] = 0xff; }
+        if (op == -6) { code[start] = 2; code[start + 1] = 4; code[start + 3] = 4; }
+    }
+    const Bytes packed{'H',0x88,0xff,13,9,4,'X',0};
+    const auto fixture = [&](const Bytes& instructions, const Bytes& text) {
+        const unsigned table = 4 + static_cast<unsigned>(instructions.size());
+        Bytes b{static_cast<std::uint8_t>(table), static_cast<std::uint8_t>(table >> 8),4,0};
+        b.insert(b.end(), instructions.begin(), instructions.end());
+        b.push_back(static_cast<std::uint8_t>(table + 2));
+        b.push_back(static_cast<std::uint8_t>((table + 2) >> 8));
+        b.insert(b.end(), text.begin(), text.end());
+        return b;
+    };
+    write(path, fixture(code, packed));
+    check(record_kind(path) == RecordKind::hillsfar_quest && record_kind("Q0.BIN") == RecordKind::none &&
+          record_kind("QD.BIN") == RecordKind::none, "Hillsfar quest filenames are routed incorrectly");
+    const auto rows = read_record_rows(path);
+    check(rows.size() == 37 && has_field(rows[0], {"Quest states", "1"}) &&
+          has_field(rows[1], {"Entry offset", "$0004"}) &&
+          has_field(rows[2], {"Stored bytes", "DE 04 00"}) &&
+          has_field(rows[2], {"Conditional branch target", "$0004"}) &&
+          has_field(rows[5], {"Signed amount", "-2"}) &&
+          has_field(rows[30], {"Random choices", "2"}) &&
+          has_field(rows[30], {"Choice 1", "$0004"}) &&
+          has_field(rows[31], {"Message line 1", "He c t"}) &&
+          has_field(rows.back(), {"Line 1", "He c t"}) &&
+          has_field(rows.back(), {"Line 2", "[COLUMN 4]X"}),
+          "Hillsfar opcode widths, signed amounts, branches, dictionary or pending-token expansion changed");
+    auto invalid = fixture(code, packed);
+    invalid[5] = 0;
+    write(path, invalid);
+    bool rejected = false;
+    try { read_record_rows(path); }
+    catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "Hillsfar branch into the directory was accepted");
+    invalid = fixture(code, packed);
+    invalid.pop_back();
+    write(path, invalid);
+    rejected = false;
+    try { read_record_rows(path); }
+    catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "Unterminated Hillsfar message was accepted");
+    write(path, fixture(Bytes{0xe1}, packed));
+    rejected = false;
+    try { read_record_rows(path); }
+    catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "Truncated Hillsfar signed-word operand was accepted");
+}
+
 void buck(const fs::path& dir)
 {
     const auto indexed = [](unsigned count, unsigned first, unsigned colors) {
@@ -1902,6 +1963,7 @@ int main(int argc, char** argv)
         else if (name == "walls") walls(dir);
         else if (name == "records") records(dir);
         else if (name == "buck") buck(dir);
+        else if (name == "hillsfar-quests") hillsfar_quests(dir);
         else if (name == "saves") saves(dir);
         else throw std::runtime_error("Unknown DOS regression test");
     } catch (const std::exception& error) {
