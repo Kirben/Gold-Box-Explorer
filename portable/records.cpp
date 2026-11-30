@@ -1703,7 +1703,7 @@ RecordKind record_kind(const std::filesystem::path& path)
         extension == ".STF" || extension == ".HID") return RecordKind::saved_inventory;
     if (extension == ".FX" || extension == ".EFX" || extension == ".EFF" ||
         extension == ".SFX" || extension == ".WIZ") return RecordKind::saved_effects;
-    if (extension == ".HIL") return RecordKind::hillsfar_character;
+    if (extension == ".HIL" || extension == ".PRE") return RecordKind::hillsfar_character;
     if (extension == ".GAM" && name.compare(0, 6, "CHRDAT") == 0)
         return RecordKind::saved_character;
     const auto stem = upper(path.stem().u8string());
@@ -1724,7 +1724,7 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
     if (kind == RecordKind::dos_party)
         return read_party_save(path);
     if (kind == RecordKind::hillsfar_character) {
-        // Hillsfar hfchar.h starts at the name, four bytes into the .HIL.
+        // Hillsfar hfchar.h starts at the name, four bytes into .HIL and .PRE files.
         const auto bytes = read_record_file(path);
         if (bytes.size() != 188) throw std::runtime_error("Invalid Hillsfar character size");
         const auto* p = bytes.data() + 4;
