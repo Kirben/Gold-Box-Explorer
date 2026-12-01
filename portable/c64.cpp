@@ -292,6 +292,66 @@ void sprite(Frame& frame, unsigned left, unsigned top, const std::uint8_t* data,
         }
 }
 
+PictureArchive curse_fireworks(const Bytes& bytes)
+{
+    // FINAL $0870 loads at $1200; $0893 copies eight pages to $D800.
+    // Pointer $5F + logical frame 1 selects the first sprite record.
+    require_shared(bytes, 2050, 0x1200);
+    PictureArchive archive;
+    struct Style { unsigned flags, one, two; };
+    std::array<std::vector<Style>, 32> styles;
+    const auto add = [&](unsigned id, unsigned flags, unsigned one, unsigned two,
+                         const std::string& usage) {
+        auto& existing = styles[id - 1];
+        if (std::any_of(existing.begin(), existing.end(), [&](const auto& s) {
+                return s.flags == flags && s.one == one && s.two == two;
+            })) return;
+        auto frame = image(id, static_cast<unsigned>(existing.size()), 24, 21);
+        sprite(frame, 0, 0, bytes.data() + 2 + (id - 1) * 64, flags, one, two);
+        existing.push_back({flags, one, two});
+        archive.frames.push_back(std::move(frame));
+        archive.frame_labels.push_back("Firework sprite " + std::to_string(id) + " - " + usage);
+    };
+    // $0A28/$0A2B, $0B11/$0B1B, $0B8B/$0B96 and $0BDF/$0BE5/$0BE8.
+    constexpr unsigned first_ink[]{8,8,8,7,1,1,1,1,7,7,13,13,14,14,4,4,4,4,
+                                   1,7,7,7,7,7,1,13,13,13,1,1,1,1};
+    for (unsigned id = 1; id <= 32; ++id) {
+        const bool unused = id == 6 || id == 25;
+        const bool multi = id >= 26 && id <= 28;
+        add(id, first_ink[id - 1] | (multi ? 128 : 0), multi ? 8 : 0, multi ? 3 : 0,
+            unused ? "unused by ending (monochrome)" : multi ? "multicolour, palette 8/13/3" :
+            "high resolution, pen " + std::to_string(first_ink[id - 1]));
+    }
+    for (unsigned id = 21; id <= 24; ++id)
+        for (unsigned ink : {13u,14u,4u})
+            add(id, ink, 0, 0, "high resolution, pen " + std::to_string(ink));
+    for (unsigned id = 29; id <= 32; ++id)
+        for (unsigned ink : {7u,13u,14u,4u})
+            add(id, ink, 0, 0, "high resolution, pen " + std::to_string(ink));
+    constexpr Style cycles[]{{128|14,4,14},{128|4,13,4},{128|6,14,13}};
+    for (unsigned id = 26; id <= 28; ++id)
+        for (const auto& style : cycles)
+            add(id, style.flags, style.one, style.two, "multicolour, palette " +
+                std::to_string(style.one) + "/" + std::to_string(style.flags & 15) + "/" +
+                std::to_string(style.two));
+    // $0A64 changes the shared palette while frame 28 remains selected.
+    constexpr Style held[]{{128|13,4,14},{128|14,13,4},{128|4,14,13},{128|6,4,14}};
+    for (const auto& style : held)
+        add(28, style.flags, style.one, style.two, "held-frame palette " +
+            std::to_string(style.one) + "/" + std::to_string(style.flags & 15) + "/" +
+            std::to_string(style.two));
+    archive.information = "Curse of the Azure Bonds ending fireworks.\n"
+        "32 hardware sprites: 63 bitmap bytes per sprite plus a hardware padding byte. "
+        "Transparent pen 0 is preserved; byte 63 is not used as a universal colour/mode field.\n"
+        "The first 32 previews follow file order (logical IDs 1-32). Additional previews show "
+        "the original FINAL colour cycles, retaining their sprite IDs. Frames 6 and 25 have no "
+        "reference in the inspected ending and are shown in monochrome.\n"
+        "Original code: FINAL $0870/$0893 load/copy; $0924 launch; $09EF burst; "
+        "$0A34/$0A56/$0A96/$0AB0 firework patterns; $0B58 shared colours; "
+        "$0B5F colour cycle; $0B9F mode selection. This gallery does not simulate the whole ending.";
+    return archive;
+}
+
 PictureArchive encounter_sprites(const Bytes& bytes, unsigned id)
 {
     const auto address = word(bytes, 0);
@@ -1316,6 +1376,7 @@ bool is_c64_picture(const fs::path& path)
     return name == "TITLEPG.PRG" || name == "INIT.PRG" || name == "CHARSET.PRG" ||
            name == "SPR.TP" || name == "SPELLE65.PRG" || name == "SPELLE66.PRG" || name == "SPELLE64.PRG" ||
            name == "COM.PREP.PRG" || name == "SQRPACI00.PRG" || name == "FINAL.PRG" ||
+           name == "FSDEF.PRG" || name == "FSDEF" ||
            name == "GE031.PRG" || is_extra_buck_spell_bank(name) || is_hillsfar_display(path) || is_hillsfar_c64_art(path) ||
            std::regex_match(name, graphics);
 }
@@ -1902,6 +1963,7 @@ PictureArchive read_c64_picture(const fs::path& path)
     const auto name = upper(path.filename().u8string());
     const auto bytes = read_prg(path);
     PictureArchive result;
+    if (name == "FSDEF.PRG" || name == "FSDEF") return curse_fireworks(bytes);
     if (is_hillsfar_display(path)) {
         return hillsfar_display(path, bytes);
     } else if (name == "TITLEPG.PRG") {

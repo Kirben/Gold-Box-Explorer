@@ -1846,6 +1846,38 @@ void ecl_scripts(const fs::path& dir)
 namespace {
 void c64_assets(const fs::path& dir)
 {
+    const auto fsdef = dir / "FSDEF.PRG";
+    Bytes fireworks(2050);
+    fireworks[1] = 0x30;
+    fireworks[2] = 0x80;
+    fireworks[2 + 25 * 64] = 0x6c; // Native multicolour pens 1,2,3,0.
+    for(unsigned i=0;i<32;++i)fireworks[2+i*64+63]=255; // Hardware padding is not colour.
+    write(fsdef, fireworks);
+    const auto sparks = read_c64_picture(fsdef);
+    check(is_c64_picture(fsdef) && sparks.frames.size() == 73 && sparks.skipped_ids.empty() &&
+          sparks.frames[0].id == 1 && sparks.frames[31].id == 32 &&
+          sparks.frames[0].width == 24 && sparks.frames[0].height == 21 &&
+          sparks.frames[0].rgba[0] == 142 && sparks.frames[0].rgba[1] == 80 &&
+          sparks.frames[0].rgba[3] == 255 && sparks.frames[0].rgba[7] == 0,
+          "Curse FSDEF stride, IDs, hires colour or transparent background failed");
+    const auto& multicolour = sparks.frames[25].rgba;
+    check(multicolour[0] == 142 && multicolour[4] == 142 && multicolour[8] == 169 &&
+          multicolour[12] == 169 && multicolour[16] == 117 && multicolour[20] == 117 &&
+          multicolour[27] == 0 && sparks.frame_labels[5].find("unused") != std::string::npos &&
+          std::count_if(sparks.frames.begin(), sparks.frames.end(), [](const auto& f) { return f.id == 28; }) == 8,
+          "Curse FSDEF native multicolour pens, unused sprites or colour cycles failed");
+    const auto fsdef_alias = dir / "fsdef";
+    write(fsdef_alias, fireworks);
+    check(is_c64_picture(fsdef_alias) && read_c64_picture(fsdef_alias).frames[0].rgba == sparks.frames[0].rgba,
+          "Extensionless FSDEF alias failed");
+    auto wrong_load = fireworks;wrong_load[1] = 0x08;write(fsdef,wrong_load);
+    bool wrong_fsdef_load = false;
+    try { read_c64_picture(fsdef); } catch (const std::runtime_error&) { wrong_fsdef_load = true; }
+    check(wrong_fsdef_load,"FSDEF bank with unrelated load address accepted");
+    fireworks.pop_back();write(fsdef,fireworks);
+    bool fsdef_rejected = false;
+    try { read_c64_picture(fsdef); } catch (const std::runtime_error&) { fsdef_rejected = true; }
+    check(fsdef_rejected,"Truncated FSDEF bank accepted");
     const auto native_art = dir / "hillsfar-native";
     fs::create_directories(native_art);
     Bytes fighting(4098);
