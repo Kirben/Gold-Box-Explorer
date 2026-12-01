@@ -770,6 +770,60 @@ void walls(const fs::path& dir)
     check(alternate[0].size() == 50 && alternate[1].empty() && alternate[2].empty(),
           "A map loaded from a different script lost its wall bank or empty slots");
 
+    const auto daa_bank=[](const std::vector<std::pair<unsigned,std::pair<unsigned,unsigned>>>& banks,unsigned pen=1) {
+        const auto start=2+banks.size()*9;Bytes file(start);
+        file[0]=static_cast<std::uint8_t>(start>>8);file[1]=static_cast<std::uint8_t>(start);
+        unsigned entry=2,offset=0;
+        for(const auto& bank:banks) {
+            const auto count=bank.second.first,rgb=bank.second.second;
+            const auto stride=((count+1)/2)*2;Bytes image(73+5*8*stride);
+            image[1]=8;image[3]=static_cast<std::uint8_t>(count);image[8]=1;
+            image[11]=static_cast<std::uint8_t>(rgb>>8);image[12]=static_cast<std::uint8_t>(rgb);
+            for(unsigned plane=0;plane<5;++plane)if(pen&(1u<<plane))
+                std::fill_n(image.begin()+73+plane*8*stride,8*stride,255);
+            Bytes packed;
+            for(std::size_t p=0;p<image.size();) {
+                const auto n=std::min<std::size_t>(127,image.size()-p);packed.push_back(static_cast<std::uint8_t>(n-1));
+                packed.insert(packed.end(),image.begin()+p,image.begin()+p+n);p+=n;
+            }
+            file[entry]=static_cast<std::uint8_t>(bank.first);
+            for(unsigned i=0;i<4;++i)file[entry+1+i]=static_cast<std::uint8_t>(offset>>(24-i*8));
+            file[entry+5]=static_cast<std::uint8_t>(image.size()>>8);file[entry+6]=static_cast<std::uint8_t>(image.size());
+            file[entry+7]=static_cast<std::uint8_t>(packed.size()>>8);file[entry+8]=static_cast<std::uint8_t>(packed.size());
+            file.insert(file.end(),packed.begin(),packed.end());offset+=static_cast<unsigned>(packed.size());entry+=9;
+        }
+        return file;
+    };
+    const auto native=dir/"native64";
+    fs::create_directories(native/"disk1");fs::create_directories(native/"disk2");
+    write(native/"disk1"/"8x8d1.daa",daa_bank({{1,{64,0xf00}},{21,{64,0x0f0}},{41,{64,0xff0}},{61,{64,0x00f}}}));
+    Bytes definition(780);definition[0]=64;definition[1]=255;
+    dax(native/"disk2"/"walldef1.dax",1,definition);
+    const auto native64=read_wall_archive(native/"disk2"/"walldef1.dax");
+    check(native64.frames.size()==50 && native64.partial_ids.empty() && native64.frames[0].rgba[1]==255 &&
+          native64.frames[0].rgba[(8*8)*4+2]==255,
+          "Amiga DAA disk companions, four 64-tile groups or zero-based symbol numbering changed");
+    const auto shared=dir/"native70";fs::create_directories(shared);
+    write(shared/"8X8D0.DAA",daa_bank({{203,{45,0x0f0}}}));
+    write(shared/"8X8D1.DAA",daa_bank({{11,{70,0xf00}},{12,{70,0x00f}}}));
+    definition.assign(1560,0);definition[0]=1;definition[1]=46;definition[2]=116;
+    dax(shared/"WALLDEF1.DAX",1,definition);
+    const auto native70=read_wall_archive(shared/"WALLDEF1.DAX");
+    check(native70.frames.size()==100 && native70.partial_ids.empty() && native70.frames[0].rgba[1]==255 &&
+          native70.frames[0].rgba[(8*8)*4]==255 && native70.frames[1].rgba[2]==255,
+          "Amiga shared 45-tile bank or multipart 70-tile symbols changed");
+    definition[0]=236;dax(shared/"WALLDEF1.DAX",1,definition);
+    const auto retained=read_wall_archive(shared/"WALLDEF1.DAX");
+    check(retained.partial_ids==std::vector<unsigned>{1} && retained.frames[0].rgba[3]==0 &&
+          retained.information.find("retained")!=std::string::npos,
+          "Unloaded Amiga symbol slots were painted as invented artwork or silently concealed");
+    write(shared/"8X8D1.DAA",daa_bank({{11,{70,0xf00}},{12,{70,0x00f}}},13));
+    definition[0]=46;dax(shared/"WALLDEF1.DAX",1,definition);
+    check(read_wall_archive(shared/"WALLDEF1.DAX").frames[0].rgba[3]==0,
+          "DAA wall transparency pen 13 was drawn as opaque artwork");
+    write(shared/"8X8D1.DAA",daa_bank({{11,{70,0xf00}},{12,{70,0x00f}}},0));
+    check(read_wall_archive(shared/"WALLDEF1.DAX").frames[0].rgba[3]==255,
+          "DAA wall black pen 0 became transparent");
 }
 
 Bytes character()

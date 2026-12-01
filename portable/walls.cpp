@@ -72,15 +72,9 @@ std::vector<Frame> compose_pieces(const DaxRecord& record, const std::vector<con
                         auto dest = frame.rgba.begin() + 4 * ((row * tile_size + y) * frame.width + col * tile_size);
                         if (index && index < bank.size() && bank[index])
                             std::copy_n(bank[index]->rgba.begin() + y * tile_size * 4, tile_size * 4, dest);
-                        else if (amiga && index) {
-                            for (unsigned x = 0; x < tile_size; ++x) {
-                                const bool light = ((x / 2) + (y / 2)) % 2;
-                                *dest++ = light ? 255 : 80;
-                                *dest++ = 0;
-                                *dest++ = light ? 255 : 80;
-                                *dest++ = 255;
-                            }
-                        }
+                        // Native Put8x8Sym leaves the destination unchanged
+                        // when its symbol slot is not loaded. Missing context
+                        // is reported by the archive, not painted into the art.
                         else if (!index && !amiga) {
                             for (unsigned x = 0; x < tile_size; ++x) {
                                 *dest++ = 255; *dest++ = 82; *dest++ = 255; *dest++ = 255;
@@ -132,6 +126,102 @@ std::vector<Frame> amiga_walls(const fs::path& path, const std::vector<DaxRecord
         return frames;
     }
     throw std::runtime_error("Missing companion Amiga " + name);
+}
+
+// Restrict companion discovery to this game directory and numbered/lettered
+// disk siblings. Never search other installed games for a missing symbol set.
+std::vector<fs::path> amiga_wall_folders(const fs::path& path)
+{
+    const auto folder = fs::absolute(path).parent_path();
+    std::vector<fs::path> folders{folder};
+    const auto disk = [](const fs::path& p) {
+        const auto name=upper(p.filename().u8string());
+        return name.size()>4 && name.compare(0,4,"DISK")==0 &&
+            std::all_of(name.begin()+4,name.end(),[](unsigned char c){return std::isalnum(c);});
+    };
+    auto add=[&](const fs::path& p) {
+        if(std::find(folders.begin(),folders.end(),p)==folders.end()) folders.push_back(p);
+    };
+    auto siblings=[&](const fs::path& root) {
+        std::vector<fs::path> found;
+        for(const auto& entry:fs::directory_iterator(root))
+            if(entry.is_directory() && disk(entry.path()))found.push_back(entry.path());
+        std::sort(found.begin(),found.end());
+        for(const auto& p:found)add(p);
+    };
+    add(folder.parent_path());
+    siblings(folder.parent_path());
+    if(disk(folder) && disk(folder.parent_path())) {
+        siblings(folder.parent_path().parent_path());
+        const auto roots=folders;
+        for(const auto& root:roots)if(disk(root))siblings(root);
+    }
+    return folders;
+}
+
+std::optional<PictureArchive> amiga_daa_walls(const fs::path& path)
+{
+    const auto expected="8X8D"+upper(path.stem().u8string()).substr(7)+".DAA";
+    std::vector<fs::path> files;
+    static const std::regex names(R"(8X8D[0-9]*\.DAA)",std::regex::icase);
+    for(const auto& folder:amiga_wall_folders(path)) {
+        std::vector<fs::path> local;
+        for(const auto& entry:fs::directory_iterator(folder))
+            if(entry.is_regular_file() && std::regex_match(entry.path().filename().u8string(),names))local.push_back(entry.path());
+        std::sort(local.begin(),local.end(),[&](const auto& a,const auto& b) {
+            const bool own_a=upper(a.filename().u8string())==expected;
+            const bool own_b=upper(b.filename().u8string())==expected;
+            return own_a!=own_b ? own_a : a<b;
+        });
+        files.insert(files.end(),local.begin(),local.end());
+    }
+    if(files.empty())return {};
+    std::map<unsigned,std::vector<Frame>> tiles;
+    for(const auto& file:files) {
+        const auto archive=try_amiga_pictures(file);
+        if(!archive)continue;
+        std::map<unsigned,std::vector<Frame>> local;
+        for(const auto& frame:archive->frames)
+            if(frame.width==8 && frame.height==8)local[frame.id].push_back(frame);
+        // Prefer the nearest, matching bank as a whole; do not splice together
+        // same-numbered resources from different disks/revisions.
+        for(auto& bank:local)tiles.emplace(bank.first,std::move(bank.second));
+    }
+    if(tiles.empty())throw std::runtime_error("No native Amiga DAA wall tiles decoded");
+    PictureArchive result;
+    for(const auto& record:read_dax(path)) {
+        if(record.bytes.empty() || record.bytes.size()%780) {
+            result.skipped_ids.push_back(record.id);continue;
+        }
+        std::vector<const Frame*> bank;
+        const auto append=[&](unsigned id) {
+            const auto found=tiles.find(id);
+            if(found!=tiles.end())for(const auto& tile:found->second)bank.push_back(&tile);
+        };
+        const auto own=tiles.find(record.id);
+        const bool four_banks=own!=tiles.end() && own->second.size()==64 &&
+            tiles.count(record.id+20) && tiles.at(record.id+20).size()==64 &&
+            tiles.count(record.id+40) && tiles.at(record.id+40).size()==64 &&
+            tiles.count(record.id+60) && tiles.at(record.id+60).size()==64;
+        if(four_banks) {
+            // Countdown/Death Knights use four contiguous 64-tile symbol
+            // groups. Index zero is the native blank, not a prefixed tile.
+            for(unsigned part=0;part<4;++part)append(record.id+part*20);
+        } else {
+            bank.push_back(nullptr);append(203);
+            const auto sets=record.bytes.size()/780;
+            if(sets==1)append(record.id);
+            else for(unsigned part=1;part<=sets;++part)append(record.id*10+part);
+        }
+        const bool complete=std::all_of(record.bytes.begin(),record.bytes.end(),[&](auto n){return !n || (n<bank.size() && bank[n]);});
+        if(!complete) {
+            result.partial_ids.push_back(record.id);
+            result.information+="Wall "+std::to_string(record.id)+": references symbols outside its loaded banks; a retained/extra slot is required.\n";
+        }
+        auto pieces=compose_pieces(record,bank,true);
+        result.frames.insert(result.frames.end(),std::make_move_iterator(pieces.begin()),std::make_move_iterator(pieces.end()));
+    }
+    return result;
 }
 
 class WallResources {
@@ -254,31 +344,12 @@ bool is_wall_archive(const fs::path& path)
 
 PictureArchive read_wall_archive(const fs::path& path)
 {
-    if (upper(path.extension().u8string()) != ".GLB")
+    if (upper(path.extension().u8string()) != ".GLB") {
+        if(const auto daa=amiga_daa_walls(path))return *daa;
         return {read_wall_pieces(path), {}};
-
-    const auto folder = fs::absolute(path).parent_path();
-    std::vector<fs::path> folders{folder, folder.parent_path()};
-    auto is_disk = [](const fs::path& dir) {
-        const auto name = upper(dir.filename().u8string());
-        return name.size() >= 5 && name.compare(0, 4, "DISK") == 0 &&
-               std::all_of(name.begin() + 4, name.end(), [](unsigned char c) { return std::isalnum(c); });
-    };
-    auto add_disks = [&](const fs::path& root) {
-        for (const auto& entry : fs::directory_iterator(root))
-            if (entry.is_directory() && is_disk(entry.path()) &&
-                std::find(folders.begin(), folders.end(), entry.path()) == folders.end())
-                folders.push_back(entry.path());
-    };
-    add_disks(folder.parent_path());
-    if (is_disk(folder) && is_disk(folder.parent_path())) {
-        add_disks(folder.parent_path().parent_path());
-        const auto count = folders.size();
-        for (std::size_t i = 2; i < count; ++i) {
-            const auto dir = folders[i];
-            add_disks(dir);
-        }
     }
+
+    const auto folders=amiga_wall_folders(path);
 
     std::map<unsigned, std::vector<Frame>> tiles;
     bool gateway = false;
@@ -353,8 +424,14 @@ PictureArchive read_wall_archive(const fs::path& path)
                     append(bank, 9);
             }
         }
-        if (!fits(bank))
+        if (!fits(bank)) {
             result.partial_ids.push_back(record.id);
+            result.information+="Wall "+std::to_string(record.id)+": ";
+            if(!tiles.count(bank_id) && !tiles.count(bank_id*10+1))
+                result.information+="its native symbol bank is absent from the companion libraries. Shared symbols are preserved; unavailable symbols remain transparent.\n";
+            else
+                result.information+="references an additional/retained symbol slot. Unloaded symbols remain transparent, matching native drawing; no replacement bank is guessed.\n";
+        }
         auto pieces = compose_pieces(record, bank, true);
         result.frames.insert(result.frames.end(), std::make_move_iterator(pieces.begin()),
                              std::make_move_iterator(pieces.end()));
@@ -364,6 +441,7 @@ PictureArchive read_wall_archive(const fs::path& path)
 
 std::vector<Frame> read_wall_pieces(const fs::path& path)
 {
+    if(const auto daa=amiga_daa_walls(path))return daa->frames;
     if (const auto amiga = try_amiga_dax(path); !amiga.empty())
         return amiga_walls(path, amiga);
     WallResources resources(path.parent_path());

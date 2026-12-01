@@ -178,7 +178,8 @@ Bytes expand_daa(const Bytes& file, std::size_t begin, std::size_t end, std::siz
 void append_daa(PictureArchive& archive, const Bytes& bytes, unsigned id, const std::string& stem)
 {
     const unsigned height = word(bytes, 0), width = word(bytes, 2) * 8;
-    const bool tiles = stem.compare(0, 4, "8X8D") == 0 || stem == "SPACETVL";
+    const bool wall_tiles = stem.compare(0, 4, "8X8D") == 0;
+    const bool tiles = wall_tiles || stem == "SPACETVL";
     const unsigned max_width = tiles && height == 8 ? 1024 : 640;
     if (!width || width > max_width || !height || height > 512 || bytes.size() < 9 || !bytes[8])
         throw std::runtime_error("Invalid Amiga DAA image dimensions");
@@ -213,7 +214,10 @@ void append_daa(PictureArchive& archive, const Bytes& bytes, unsigned id, const 
                 unsigned ink = 0;
                 for (unsigned plane = 0; plane < planes; ++plane)
                     ink |= ((bytes[source + plane * plane_size] >> (7 - sx % 8)) & 1) << plane;
-                if (!ink && transparent)
+                // Champions' native Load8x8Set ($30672) passes key pen 13
+                // to its DAA loader. Wall black is opaque; it is not pen 0
+                // transparency as used by the portrait/sprite readers.
+                if (transparent && (wall_tiles ? ink == 13 : ink == 0))
                     continue;
                 const auto rgb = colors[ink];
                 const auto dest = (y * image_width + x) * 4;
