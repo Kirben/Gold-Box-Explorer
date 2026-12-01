@@ -949,13 +949,21 @@ bool is_geo_glb(const fs::path& path)
     return upper(path.filename().u8string()) == "GEO.GLB";
 }
 
-std::vector<DaxRecord> read_hlib_data(const fs::path& path)
+std::vector<DaxRecord> read_hlib_data(const fs::path& path, bool allow_unindexed)
 {
     const auto bytes = read_bytes(path);
     const Library library({bytes.data(), bytes.size()});
-    if (!library.data.tag(12, "DATA") || library.first_item() != 1 || library.directory.empty())
+    if (!library.data.tag(12, "DATA") ||
+        (!allow_unindexed && (library.first_item() != 1 || library.directory.empty())))
         throw std::runtime_error("Expected an indexed HLIB DATA library");
     std::vector<DaxRecord> records;
+    if (allow_unindexed && library.first_item() == 0) {
+        for (unsigned id = 0; id < library.ids.size(); ++id) {
+            const auto item = library.item(id);
+            records.push_back({id, static_cast<unsigned>(item.size), Bytes(item.data, item.data + item.size)});
+        }
+        return records;
+    }
     for (const auto& [id, index] : library.directory) {
         if (!index || index >= library.ids.size())
             throw std::runtime_error("Invalid HLIB DATA entry index");

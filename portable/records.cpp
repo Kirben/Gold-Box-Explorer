@@ -10,6 +10,7 @@
 #include "xmi.h"
 #include "buck_music.h"
 #include "hillsfar_quest.h"
+#include "frua_records.h"
 
 #include <algorithm>
 #include <cctype>
@@ -854,14 +855,13 @@ std::string fixed_text(const std::uint8_t* b, unsigned length)
     return result;
 }
 
-std::vector<RecordRow> read_frua_design(const std::filesystem::path& path)
+RecordRow frua_design_row(const std::vector<std::uint8_t>& bytes, unsigned id)
 {
-    const auto bytes = read_record_file(path);
     if (bytes.size() < 387)
         throw std::runtime_error("Truncated FRUA GAME001.DAT");
     const auto* b = bytes.data();
     auto name = fixed_text(b, 32);
-    RecordRow row{0, 0, name.empty() ? "Adventure design" : std::move(name), {}};
+    RecordRow row{id, 0, name.empty() ? "Adventure design" : std::move(name), {}};
     constexpr const char* resources[]{"Starting experience", "Starting platinum", "Starting gems", "Starting jewellery"};
     for (unsigned i = 0; i < 4; ++i) {
         const auto at = 32 + i * 4;
@@ -876,7 +876,17 @@ std::vector<RecordRow> read_frua_design(const std::filesystem::path& path)
         row.fields.emplace_back(std::move(label), fixed_text(b + 52 + i * 16, 16));
     }
     row.fields.emplace_back("Design password", fixed_text(b + 372, 15));
-    return {std::move(row)};
+    return row;
+}
+
+std::vector<RecordRow> read_frua_design(const std::filesystem::path& path)
+{
+    if (upper(path.extension().u8string()) != ".GLB")
+        return {frua_design_row(read_record_file(path), 1)};
+    std::vector<RecordRow> rows;
+    for (const auto& record : read_hlib_data(path))
+        rows.push_back(frua_design_row(record.bytes, record.id));
+    return rows;
 }
 
 std::vector<RecordRow> read_frua_geo(const std::filesystem::path& path)
@@ -1677,7 +1687,12 @@ RecordKind record_kind(const std::filesystem::path& path)
     if (name == "MUSIC.DAX" && is_buck_music(path)) return RecordKind::buck_music;
     if (name == "ITEMS" || name == "ITEMS.1") return RecordKind::base_items;
     if (name == "ITEM.DAT" || name == "ITEMS.DAT") return RecordKind::frua_items;
-    if (name == "GAME001.DAT") return RecordKind::frua_design;
+    if (name == "GAME001.DAT" || name == "GAME.GLB") return RecordKind::frua_design;
+    static const std::regex frua_monsters(R"(MONST([0-9]{3}\.DAT|\.GLB))");
+    static const std::regex frua_labels(R"(STRG([0-9]{3}\.DAT|\.GLB))");
+    if (std::regex_match(name, frua_monsters)) return RecordKind::frua_monsters;
+    if (std::regex_match(name, frua_labels)) return RecordKind::frua_labels;
+    if (name == "SCRIPT.GLB") return RecordKind::frua_schema;
     if (name.compare(0, 3, "GEO") == 0 && upper(path.extension().u8string()) == ".DAT")
         return RecordKind::frua_geo;
     if (name.compare(0, 6, "SAVGAM") == 0 && upper(path.extension().u8string()) == ".CSV")
@@ -1764,6 +1779,8 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
         return read_frua_items(path);
     if (kind == RecordKind::frua_design)
         return read_frua_design(path);
+    if (kind == RecordKind::frua_monsters || kind == RecordKind::frua_labels || kind == RecordKind::frua_schema)
+        return read_frua_resources(path, kind);
     if (kind == RecordKind::frua_geo)
         return read_frua_geo(path);
     if (kind == RecordKind::frua_save)

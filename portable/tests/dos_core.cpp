@@ -797,6 +797,93 @@ bool has_field(const RecordRow& row, const Field& field)
     return std::find(row.fields.begin(), row.fields.end(), field) != row.fields.end();
 }
 
+void frua_resources(const fs::path& dir)
+{
+    Bytes native(450);
+    std::copy_n("TEST NPC",8,native.begin()+0x60);
+    native[0x70]=17; native[0x71]=18;
+    native[0x81]=40; native[0x18b]=31;
+    native[0x9d]=7; native[0x7f]=45;
+    native[0x54]=125;
+    native[0x18e]=255; native[0x19e]=3; native[0x1ae]=9;
+    const auto loose = dir / "MONST101.DAT";
+    write(loose,native);
+    const auto npc=read_record_rows(loose);
+    check(npc.size()==1 && npc[0].id==101 && npc[0].name=="TEST NPC" &&
+          has_field(npc[0],{"Strength (current)","18"}) &&
+          has_field(npc[0],{"Current HP","31"}) && has_field(npc[0],{"Maximum HP","40"}) &&
+          has_field(npc[0],{"Class slot 0 level","7"}) &&
+          has_field(npc[0],{"Monster XP award","125"}) &&
+          has_field(npc[0],{"Item slot 1","Generated scroll"}) &&
+          has_field(npc[0],{"Item slot 1 quantity/charges override","4"}) &&
+          has_field(npc[0],{"Permanent template effect 1 ID","9"}),
+          "FRUA native MONST stats, tail, charges or loose-file ID changed");
+    Bytes packed{1,194,128}; // Big-endian length; PackBits NOP.
+    for (std::size_t p=0;p<native.size();) {
+        unsigned count=1;
+        while (p+count<native.size() && count<128 && native[p+count]==native[p]) ++count;
+        if (count>1) { packed.push_back(static_cast<std::uint8_t>(257-count)); packed.push_back(native[p]); }
+        else { packed.push_back(0); packed.push_back(native[p]); }
+        p+=count;
+    }
+    check(packed.size()<450,"Monster fixture did not compress");
+    const auto monsters=dir / "MONST.GLB";
+    write(monsters,tlb_library("DATA",{{2,0,1,0,1,0,127,0,1,0},packed},true));
+    const auto defaults=read_record_rows(monsters);
+    check(defaults.size()==2 && defaults[0].id==1 && defaults[1].id==127 &&
+          defaults[0].name==npc[0].name && has_field(defaults[1],{"Current HP","31"}),
+          "FRUA packed monster directory aliases or expansion changed");
+    packed.pop_back();
+    write(monsters,tlb_library("DATA",{{1,0,1,0,1,0},packed},true));
+    bool rejected=false;
+    try { read_record_rows(monsters); } catch (const std::runtime_error&) { rejected=true; }
+    check(rejected,"Truncated FRUA monster PackBits stream accepted");
+
+    Bytes labels(28);
+    labels[0]=1; labels[14]=7; labels[15]=0xc4;
+    const std::string label="ABC 9";
+    for (unsigned i=0;i<label.size();++i) {
+        const unsigned c=label[i]&63;
+        for (unsigned bit=0;bit<6;++bit)
+            if (c&(1u<<(5-bit))) labels[16+(i*6+bit)/8]|=1u<<(7-(i*6+bit)%8);
+    }
+    const auto strings=dir / "STRG003.DAT";
+    write(strings,labels);
+    const auto names=read_record_rows(strings);
+    check(names.size()==1 && names[0].id==3 && names[0].name=="ABC 9" &&
+          has_field(names[0],{"Resource ID","7"}) && has_field(names[0],{"Kind mask","4"}) &&
+          has_field(names[0],{"High kind flag ($40)","1"}),"FRUA six-bit label unpacking changed");
+    write(dir/"STRG.GLB",tlb_library("DATA",{{1,0,3,0,1,0},labels},true));
+    check(read_record_rows(dir/"STRG.GLB")[0].fields==names[0].fields,"GLB and DAT label layouts diverged");
+    labels[0]=2;write(strings,labels);rejected=false;
+    try { read_record_rows(strings); } catch (const std::runtime_error&) { rejected=true; }
+    check(rejected,"Invalid FRUA label count accepted");
+
+    Bytes game(388);
+    std::copy_n("DESIGN",6,game.begin());game[34]=1;game[48]=5;
+    write(dir/"GAME001.DAT",game);
+    write(dir/"GAME.GLB",tlb_library("DATA",{{1,0,1,0,1,0},game},true));
+    const auto campaign=read_record_rows(dir/"GAME.GLB");
+    check(campaign.size()==1 && campaign[0].id==1 && campaign[0].name=="DESIGN" &&
+          campaign[0].fields==read_record_rows(dir/"GAME001.DAT")[0].fields &&
+          has_field(campaign[0],{"Starting experience","65536"}),"FRUA GAME GLB/DAT fields diverged");
+
+    const auto script=dir/"SCRIPT.GLB";
+    Bytes page{6,'T','e','s','t',0, 1,22,0,2,
+        4,17,0,1,2,6,'F','l','a','g',0, 0x35,1,8,0,0x46,1, 2,0};
+    write(script,tlb_library("DATA",{page,{}})); // Direct physical IDs, with an unused entry.
+    const auto fields=read_record_rows(script);
+    check(fields.size()==3 && fields[0].name=="Test" && fields[1].name=="Page 2: Flag" &&
+          has_field(fields[0],{"Pages","1"}) && has_field(fields[1],{"Field type","Checkbox"}) &&
+          has_field(fields[1],{"$0015 Bit binding","8"}) &&
+          has_field(fields[1],{"$0019 Default byte","1"}) && fields[2].id==1 &&
+          fields[2].name=="Unused schema entry 1","FRUA schema pages, opcodes or unused IDs changed");
+    page[11]=0;
+    write(script,tlb_library("DATA",{page}));rejected=false;
+    try { read_record_rows(script); } catch (const std::runtime_error&) { rejected=true; }
+    check(rejected,"Zero-length FRUA editor field accepted");
+}
+
 void hillsfar_quests(const fs::path& dir)
 {
     const auto path = dir / "Qa.bin";
@@ -1964,6 +2051,7 @@ int main(int argc, char** argv)
         else if (name == "records") records(dir);
         else if (name == "buck") buck(dir);
         else if (name == "hillsfar-quests") hillsfar_quests(dir);
+        else if (name == "frua-resources") frua_resources(dir);
         else if (name == "saves") saves(dir);
         else throw std::runtime_error("Unknown DOS regression test");
     } catch (const std::exception& error) {

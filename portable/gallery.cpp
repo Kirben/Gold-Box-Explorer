@@ -146,7 +146,8 @@ public:
         column.SetText(scripts ? "Instruction or data" : dialogue ? "Dialogue" : "Value");
         SetColumn(1, column);
         SetColumnWidth(0, FromDIP(scripts || dialogue ? 90 : 205));
-        SetColumnWidth(1, FromDIP(scripts || kind == goldbox::RecordKind::hillsfar_quest ? 800 : dialogue ? 500 : 220));
+        SetColumnWidth(1, FromDIP(scripts || kind == goldbox::RecordKind::hillsfar_quest ||
+            kind == goldbox::RecordKind::frua_schema ? 800 : dialogue ? 500 : 220));
         if (fields_)
             SetItemCount(static_cast<long>(fields_->size()));
     }

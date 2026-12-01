@@ -9,7 +9,7 @@ if(MSVC)
 endif()
 
 add_library(goldbox_pictures pictures.cpp geo.cpp walls.cpp records.cpp save_map.cpp tlb.cpp vace.cpp cmp.cpp
-    ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp pc98.cpp xmi.cpp disk_image.cpp buck_music.cpp hillsfar_quest.cpp)
+    ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp pc98.cpp xmi.cpp disk_image.cpp buck_music.cpp hillsfar_quest.cpp frua_records.cpp)
 target_compile_features(goldbox_pictures PUBLIC cxx_std_17)
 target_include_directories(goldbox_pictures PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(NOT WIN32)
@@ -51,7 +51,7 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(goldbox-dos-tests tests/dos_core.cpp)
     target_link_libraries(goldbox-dos-tests PRIVATE goldbox_pictures)
-    foreach(section IN ITEMS pictures geo walls records saves tlb vace ending geo-glb cmp packwall anm vault monsters items ecl c64 ilbm frua-records luck disk-images buck hillsfar-quests)
+    foreach(section IN ITEMS pictures geo walls records saves tlb vace ending geo-glb cmp packwall anm vault monsters items ecl c64 ilbm frua-records luck disk-images buck hillsfar-quests frua-resources)
         add_test(NAME dos-${section} COMMAND goldbox-dos-tests
             ${section} "${CMAKE_CURRENT_BINARY_DIR}/fixtures/${section}")
     endforeach()
