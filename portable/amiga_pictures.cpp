@@ -277,10 +277,58 @@ void append_daa_animation(PictureArchive& archive, const Bytes& file, std::size_
         archive.clips.push_back(std::move(clip));
 }
 
+PictureArchive read_pointer_bank(const Bytes& file)
+{
+    // Ten-byte descriptors: byte offset, X/Y hotspot, height. Each image is
+    // an Amiga two-plane hardware sprite (control pair, rows, terminator).
+    const auto directory = dword(file, 0);
+    if (!directory || directory % 10 || directory > file.size())
+        throw std::runtime_error("Invalid Amiga pointer directory");
+    PictureArchive archive;
+    archive.information = "Amiga hardware pointer bank: 16-pixel, two-plane sprites.\n"
+        "Transparent pen 0; pens 1-3 shown in neutral preview colours (screen palette not stored).\n";
+    constexpr std::array<unsigned, 4> preview{0, 0x000000, 0xffffff, 0x888888};
+    for (unsigned entry = 0; entry < directory; entry += 10) {
+        const auto offset = dword(file, entry);
+        const auto height = word(file, entry + 8);
+        const auto next = entry + 10 < directory ? dword(file, entry + 10) : file.size();
+        if (!height || height > 512 || offset < directory || offset > file.size() ||
+            next < offset || next > file.size() || next - offset != (height + 2) * 4 ||
+            dword(file, offset) != 0 || dword(file, next - 4) != 0)
+            throw std::runtime_error("Invalid Amiga pointer sprite extent");
+        const unsigned id = entry / 10;
+        Frame frame{id, 0, 16, height, Bytes(16 * height * 4)};
+        for (unsigned y = 0; y < height; ++y) {
+            const auto low = word(file, offset + 4 + y * 4);
+            const auto high = word(file, offset + 6 + y * 4);
+            for (unsigned x = 0; x < 16; ++x) {
+                const auto pen = ((low >> (15 - x)) & 1) | (((high >> (15 - x)) & 1) << 1);
+                if (!pen) continue;
+                const auto at = (y * 16 + x) * 4;
+                frame.rgba[at] = static_cast<std::uint8_t>(preview[pen] >> 16);
+                frame.rgba[at + 1] = static_cast<std::uint8_t>(preview[pen] >> 8);
+                frame.rgba[at + 2] = static_cast<std::uint8_t>(preview[pen]);
+                frame.rgba[at + 3] = 255;
+            }
+        }
+        const auto signed_word = [&](unsigned at) {
+            const int value = word(file, at);
+            return value < 32768 ? value : value - 65536;
+        };
+        archive.frames.push_back(std::move(frame));
+        archive.frame_labels.push_back("Pointer " + std::to_string(id) + " (hotspot " +
+            std::to_string(signed_word(entry + 4)) + ", " + std::to_string(signed_word(entry + 6)) + ")");
+    }
+    return archive;
+}
+
 PictureArchive read_daa(const std::filesystem::path& path, const std::string& stem)
 {
     std::ifstream stream(path, std::ios::binary);
+    if (!stream) throw std::runtime_error("Unable to open Amiga DAA file");
     const Bytes file{std::istreambuf_iterator<char>(stream), {}};
+    if (stream.bad()) throw std::runtime_error("Unable to read Amiga DAA file");
+    if (stem == "POINTERS") return read_pointer_bank(file);
     const auto start = word(file, 0);
     const bool animation = stem.compare(0, 3, "PIC") == 0 || stem.compare(0, 5, "SPRIT") == 0;
     const unsigned stride = animation ? 6 : 9;

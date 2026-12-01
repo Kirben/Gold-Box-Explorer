@@ -319,15 +319,18 @@ bool decode_mono_tiles(const Bytes& data, unsigned id, std::vector<Frame>& out)
 PictureArchive read_game_font(const std::filesystem::path& path)
 {
     // DQK textrend/scrfont.c font_read_cb and blit/vidmouse.c glyph selection:
-    // 96 base characters $20-$7F, twelve scanline bytes each, optional $00-$1F.
+    // DOS: 96 base characters $20-$7F, twelve scanline bytes each, optional
+    // $00-$1F. Amiga standalone banks use eight scanlines and no extension.
     std::ifstream stream(path,std::ios::binary);
-    if (!stream) throw std::runtime_error("Unable to open GAME.FON");
+    if (!stream) throw std::runtime_error("Unable to open font file");
     const Bytes bytes{std::istreambuf_iterator<char>(stream),{}};
-    if (stream.bad() || (bytes.size()!=1152 && bytes.size()!=1536))
-        throw std::runtime_error("Expected 96 font glyphs and an optional 32-glyph extension");
+    const unsigned height = bytes.size() == 768 ? 8 : 12;
+    if (stream.bad() || (bytes.size()!=768 && bytes.size()!=1152 && bytes.size()!=1536))
+        throw std::runtime_error("Expected a 768-byte Amiga font or 1152/1536-byte DOS font");
     PictureArchive archive;
-    const unsigned count=static_cast<unsigned>(bytes.size()/12);
-    Frame sheet{256,0,160,((count+15)/16)*14,Bytes(160*((count+15)/16)*14*4)};
+    const unsigned count=static_cast<unsigned>(bytes.size()/height);
+    const unsigned cell_height = height + 2;
+    Frame sheet{256,0,160,((count+15)/16)*cell_height,Bytes(160*((count+15)/16)*cell_height*4)};
     for (unsigned p=0;p<sheet.width*sheet.height;++p) {
         sheet.rgba[p*4]=sheet.rgba[p*4+1]=sheet.rgba[p*4+2]=32;
         sheet.rgba[p*4+3]=255;
@@ -336,12 +339,12 @@ PictureArchive read_game_font(const std::filesystem::path& path)
     archive.frame_labels.push_back("Font sheet");
     for (unsigned i=0;i<count;++i) {
         const unsigned code=i<96 ? i+32 : i-96;
-        Frame glyph{code,0,8,12,Bytes(8*12*4)};
-        for (unsigned y=0;y<12;++y) for (unsigned x=0;x<8;++x) {
+        Frame glyph{code,0,8,height,Bytes(8*height*4)};
+        for (unsigned y=0;y<height;++y) for (unsigned x=0;x<8;++x) {
             const auto at=(y*8+x)*4;
-            glyph.rgba[at]=glyph.rgba[at+1]=glyph.rgba[at+2]=(bytes[i*12+y]&(128>>x)) ? 255 : 0;
+            glyph.rgba[at]=glyph.rgba[at+1]=glyph.rgba[at+2]=(bytes[i*height+y]&(128>>x)) ? 255 : 0;
             glyph.rgba[at+3]=255;
-            const auto dest=(((i/16)*14+y)*160+(i%16)*10+x)*4;
+            const auto dest=(((i/16)*cell_height+y)*160+(i%16)*10+x)*4;
             std::copy_n(glyph.rgba.data()+at,4,archive.frames[0].rgba.data()+dest);
         }
         archive.frames.push_back(std::move(glyph));
@@ -622,12 +625,12 @@ void add_final_clip(const std::vector<DaxRecord>& records, PictureArchive& archi
 
 bool is_picture_archive(const std::filesystem::path& path)
 {
-    static const std::regex font(R"(GAME\.FON)",std::regex::icase);
+    static const std::regex font(R"((GAME|CURSE|GATEWAY|SECRET|POD)\.FON)",std::regex::icase);
     if (std::regex_match(path.filename().u8string(),font)) return true;
     if (is_pc98_title(path) || is_amiga_ilbm(path) || is_amiga_intro(path))
         return true;
     static const std::regex daa(
-        R"((8X8D|BACK|BIGPIC|BODY|BORDERS?|COMSPR|CPIC|DUNGCOM|HEAD|HITEK|LOTEK|MARSCOM|PIC|RANDCOM|SHIPS|SKY|SPACETVL|SPRIT|VENUSCOM|WILDCOM)[0-9]*\.DAA)",
+        R"((POINTERS|(8X8D|BACK|BIGPIC|BODY|BORDERS?|COMSPR|CPIC|DUNGCOM|HEAD|HITEK|LOTEK|MARSCOM|PIC|RANDCOM|SHIPS|SKY|SPACETVL|SPRIT|VENUSCOM|WILDCOM)[0-9]*)\.DAA)",
         std::regex::icase);
     static const std::regex name(
         R"((SHIPS|(PIC|SPRIT)[0-9]*[A-Z]?|(8X8D|BACK|BACPAC|BIGPIC|BODY|BORD(ERS?)?|CBODY|CHEAD|CHARS|COMSPR|CPIC|CURSOR|DUNGCOM|FINAL|HEAD|HITEK|ICON|LOTEK|MARSCOM|OVER|RANDCOM|SKY|SKYGRND|SQRPACI|TILES|TITLE|VENUSCOM|WILDCOM)[0-9]*)\.DAX)",
@@ -697,7 +700,7 @@ PictureArchive read_pictures(const std::filesystem::path& path)
     PictureArchive archive;
     const auto filename = path.filename().u8string();
     static const std::regex animated_pictures(R"(PIC[0-9]*[A-Z]?\.DAX)", std::regex::icase);
-    static const std::regex font(R"(GAME\.FON)",std::regex::icase);
+    static const std::regex font(R"((GAME|CURSE|GATEWAY|SECRET|POD)\.FON)",std::regex::icase);
     if (std::regex_match(filename,font)) return read_game_font(path);
     static const std::regex endings(R"(FINAL[0-9]*\.DAX)", std::regex::icase);
     static const std::regex sprites(R"(SPRIT[0-9]*[A-Z]?\.DAX)", std::regex::icase);

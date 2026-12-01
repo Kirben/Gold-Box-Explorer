@@ -341,6 +341,23 @@ Bytes tlb_image(std::uint8_t method, const Bytes& pixels)
 
 void tlb(const fs::path& dir)
 {
+    const auto pointers = dir / "pointers.daa";
+    // One sprite, hotspot (-1,2), one row with all three visible pens.
+    const Bytes pointer{0,0,0,10,255,255,0,2,0,1,
+                        0,0,0,0,0xa0,0,0x60,0,0,0,0,0};
+    write(pointers, pointer);
+    const auto cursor = read_pictures(pointers);
+    check(is_picture_archive(pointers) && cursor.frames.size() == 1 &&
+          cursor.frames[0].width == 16 && cursor.frames[0].height == 1 &&
+          cursor.frames[0].rgba[3] == 255 && cursor.frames[0].rgba[4] == 255 &&
+          cursor.frames[0].rgba[8] == 136 && cursor.frames[0].rgba[15] == 0 &&
+          cursor.frame_labels[0].find("-1, 2") != std::string::npos,
+          "Amiga pointer planes, transparency or hotspot changed");
+    auto short_pointer = pointer;
+    short_pointer.pop_back(); write(pointers, short_pointer);
+    bool pointer_rejected = false;
+    try { read_pictures(pointers); } catch (const std::runtime_error&) { pointer_rejected = true; }
+    check(pointer_rejected, "Truncated Amiga pointer sprite accepted");
     Bytes amiga_palette(104);
     amiga_palette[7] = 232;
     amiga_palette[8 + 16 * 3] = 160;
@@ -975,6 +992,20 @@ void dark_queen_resources(const fs::path& dir)
     glyphs.pop_back();write(font,glyphs);bool rejected=false;
     try { read_pictures(font); } catch(const std::runtime_error&) { rejected=true; }
     check(rejected,"Partial font extension was silently displayed");
+
+    const char* amiga_fonts[]{"CURSE.FON", "GateWay.fon", "SECRET.FON", "pod.fon", "GAME.FON"};
+    Bytes amiga_glyphs(768);
+    amiga_glyphs[(65-32)*8] = 0x81;
+    for (const auto* name : amiga_fonts) {
+        const auto amiga_font = dir / name;
+        write(amiga_font, amiga_glyphs);
+        const auto decoded = read_pictures(amiga_font);
+        check(is_picture_archive(amiga_font) && decoded.frames.size() == 97 &&
+              decoded.frames[0].height == 60 && decoded.frames[34].id == 65 &&
+              decoded.frames[34].height == 8 && decoded.frames[34].rgba[0] == 255 &&
+              decoded.frames[34].rgba[4] == 0 && decoded.frames[34].rgba[28] == 255,
+              "Amiga 8x8 font size, origin or bit order changed");
+    }
 
     const auto config=dir/"DQK.CFG";
     Bytes cfg(144);cfg[2]=3;cfg[10]='D';
