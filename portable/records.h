@@ -9,7 +9,7 @@ namespace goldbox {
 enum class RecordKind { none, monsters, items, base_items, inventory, monster_effects, monster_spells, saved_character,
     saved_inventory, saved_effects, vault, ecl, amiga_text, sound_samples, c64, xmi,
     frua_items, frua_design, frua_geo, frua_save, luck, countdown_ships, dos_party, hillsfar_character, buck_music,
-    hillsfar_quest, frua_monsters, frua_labels, frua_schema };
+    hillsfar_quest, frua_monsters, frua_labels, frua_schema, dqk_config };
 using Field = std::pair<std::string, std::string>;
 
 struct RecordRow {

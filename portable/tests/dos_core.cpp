@@ -797,6 +797,62 @@ bool has_field(const RecordRow& row, const Field& field)
     return std::find(row.fields.begin(), row.fields.end(), field) != row.fields.end();
 }
 
+void dark_queen_resources(const fs::path& dir)
+{
+    const auto font=dir/"GAME.FON";
+    Bytes glyphs(1152);
+    glyphs[(65-32)*12]=0x81;
+    write(font,glyphs);
+    const auto pictures=read_pictures(font);
+    check(is_picture_archive(font) && pictures.frames.size()==97 && pictures.frames[34].id==65 &&
+          pictures.frames[34].width==8 && pictures.frames[34].height==12 &&
+          pictures.frames[34].rgba[0]==255 && pictures.frames[34].rgba[4]==0 &&
+          pictures.frames[34].rgba[28]==255 && pictures.frames[34].rgba[3]==255,
+          "Dark Queen glyph origin, bit order or font sheet changed");
+    glyphs.resize(1536);glyphs[1152]=128;write(font,glyphs);
+    const auto extended=read_pictures(font);
+    check(extended.frames.size()==129 && extended.frames[97].id==0 && extended.frames[97].rgba[0]==255,
+          "Control-glyph extension order changed");
+    glyphs.pop_back();write(font,glyphs);bool rejected=false;
+    try { read_pictures(font); } catch(const std::runtime_error&) { rejected=true; }
+    check(rejected,"Partial font extension was silently displayed");
+
+    const auto config=dir/"DQK.CFG";
+    Bytes cfg(144);cfg[2]=3;cfg[10]='D';
+    std::copy_n("D:\\SAVE",7,cfg.begin()+12);write(config,cfg);
+    const auto options=read_record_rows(config);
+    check(options.size()==1 && has_field(options[0],{"Video mode","VGA"}) &&
+          has_field(options[0],{"Sound devices","AdLib + Sound Blaster digital"}) &&
+          has_field(options[0],{"Save path","D:\\SAVE"}),"DQK configuration fields changed");
+
+    const auto sound=dir/"SFXDQ.VOC";
+    Bytes voc{'C','r','e','a','t','i','v','e',' ','V','o','i','c','e',' ','F','i','l','e',26,26,0,10,1,0x29,0x11};
+    const auto block=[&](unsigned type,const Bytes& data) {
+        voc.push_back(static_cast<std::uint8_t>(type));
+        for(unsigned i=0;i<3;++i) voc.push_back(static_cast<std::uint8_t>(data.size()>>(i*8)));
+        voc.insert(voc.end(),data.begin(),data.end());
+    };
+    block(4,{7,0});block(1,{156,1,128,0x57,0x80});
+    block(4,{9,0});block(1,{156,0,5,6});block(2,{7});voc.push_back(0);
+    write(sound,voc);
+    const auto audio=read_record_rows(sound);
+    const auto wave=sample_wav(sound,0),pcm=sample_wav(sound,1);
+    check(audio.size()==2 && audio[0].id==0 && audio[1].id==1 &&
+          has_field(audio[0],{"VOC marker value","7"}) &&
+          has_field(audio[0],{"Sample rate (Hz)","10000"}) &&
+          has_field(audio[0],{"Decoded PCM bytes","4"}) &&
+          has_field(audio[0],{"Native sound event","3"}) &&
+          wave.size()==48 && wave[44]==133 && wave[45]==148 && wave[46]==146 && wave[47]==147 &&
+          pcm.size()==48 && pcm[40]==3 && pcm[44]==5 && pcm[45]==6 && pcm[46]==7 && pcm[47]==0,
+          "VOC markers, Creative ADPCM predictor/scale, continuation or WAV padding changed");
+    voc.pop_back();write(sound,voc);rejected=false;
+    try { read_record_rows(sound); } catch(const std::runtime_error&) { rejected=true; }
+    check(rejected,"Missing VOC terminator accepted");
+    voc.push_back(0);voc[35]=0xff;write(sound,voc);rejected=false;
+    try { read_record_rows(sound); } catch(const std::runtime_error&) { rejected=true; }
+    check(rejected,"VOC block extending beyond the file accepted");
+}
+
 void frua_resources(const fs::path& dir)
 {
     Bytes native(450);
@@ -2052,6 +2108,7 @@ int main(int argc, char** argv)
         else if (name == "buck") buck(dir);
         else if (name == "hillsfar-quests") hillsfar_quests(dir);
         else if (name == "frua-resources") frua_resources(dir);
+        else if (name == "dark-queen-resources") dark_queen_resources(dir);
         else if (name == "saves") saves(dir);
         else throw std::runtime_error("Unknown DOS regression test");
     } catch (const std::exception& error) {

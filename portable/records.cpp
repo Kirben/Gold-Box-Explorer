@@ -11,6 +11,7 @@
 #include "buck_music.h"
 #include "hillsfar_quest.h"
 #include "frua_records.h"
+#include "voc.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1693,6 +1694,8 @@ RecordKind record_kind(const std::filesystem::path& path)
     if (std::regex_match(name, frua_monsters)) return RecordKind::frua_monsters;
     if (std::regex_match(name, frua_labels)) return RecordKind::frua_labels;
     if (name == "SCRIPT.GLB") return RecordKind::frua_schema;
+    if (name == "DQK.CFG") return RecordKind::dqk_config;
+    if (upper(path.extension().u8string()) == ".VOC") return RecordKind::sound_samples;
     if (name.compare(0, 3, "GEO") == 0 && upper(path.extension().u8string()) == ".DAT")
         return RecordKind::frua_geo;
     if (name.compare(0, 6, "SAVGAM") == 0 && upper(path.extension().u8string()) == ".CSV")
@@ -1771,6 +1774,23 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
     }
     if (kind == RecordKind::none)
         throw std::runtime_error("Unrecognized DOS record archive");
+    if (kind == RecordKind::dqk_config) {
+        const auto b=read_record_file(path);
+        if (b.size()!=144) throw std::runtime_error("Invalid DQK configuration size");
+        RecordRow row{0,0,"Dark Queen configuration",{}};
+        const auto video=word(b.data(),0),sound=word(b.data(),2);
+        constexpr const char* videos[]{"VGA","EGA","Tandy 16-colour"};
+        constexpr const char* sounds[]{"PC speaker","Tandy","AdLib","AdLib + Sound Blaster digital",
+            "MT-32","MT-32 + Sound Blaster digital","Off","Reserved"};
+        field(row,"Video mode code",video);field(row,"Sound card code",sound);
+        if (video<std::size(videos)) row.fields.emplace_back("Video mode",videos[video]);
+        if (sound<std::size(sounds)) row.fields.emplace_back("Sound devices",sounds[sound]);
+        field(row,"Save drive code",word(b.data(),10));
+        row.fields.emplace_back("Save path",fixed_text(b.data()+12,64));
+        row.fields.emplace_back("Uninterpreted configuration bytes $04-$09",raw_bytes(b.data(),4,6));
+        row.fields.emplace_back("Uninterpreted configuration bytes $4C-$8F",raw_bytes(b.data(),76,68));
+        return {std::move(row)};
+    }
     if (kind == RecordKind::vault)
         return read_vault(path);
     if (kind == RecordKind::base_items)
@@ -1800,6 +1820,7 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
     if (kind == RecordKind::xmi)
         return read_xmi_rows(path);
     if (kind == RecordKind::sound_samples) {
+        if (upper(path.extension().u8string()) == ".VOC") return read_voc_rows(path);
         const auto bank = read_sound_bank(path);
         std::vector<RecordRow> rows;
         for (const auto& entry : bank.samples) {
@@ -1952,6 +1973,7 @@ std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
 
 std::vector<std::uint8_t> sample_wav(const std::filesystem::path& path, unsigned id)
 {
+    if (upper(path.extension().u8string()) == ".VOC") return voc_wav(path,id);
     const auto bank = read_sound_bank(path);
     const auto& records = bank.samples;
     const auto sample = std::find_if(records.begin(), records.end(),
