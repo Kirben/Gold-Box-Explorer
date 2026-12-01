@@ -1,4 +1,5 @@
 #include "pictures.h"
+#include "pcx.h"
 #include "amiga_pictures.h"
 #include "dax.h"
 #include "pc98.h"
@@ -625,6 +626,7 @@ void add_final_clip(const std::vector<DaxRecord>& records, PictureArchive& archi
 
 bool is_picture_archive(const std::filesystem::path& path)
 {
+    if (is_pcx(path)) return true;
     static const std::regex font(R"((GAME|CURSE|GATEWAY|SECRET|POD)\.FON)",std::regex::icase);
     if (std::regex_match(path.filename().u8string(),font)) return true;
     if (is_pc98_title(path) || is_amiga_ilbm(path) || is_amiga_intro(path))
@@ -689,6 +691,7 @@ std::vector<DaxRecord> read_dax(const std::filesystem::path& path)
 
 PictureArchive read_pictures(const std::filesystem::path& path)
 {
+    if (is_pcx(path)) return read_pcx(path);
     if (is_amiga_intro(path))
         return read_amiga_intro(path);
     if (is_amiga_ilbm(path))

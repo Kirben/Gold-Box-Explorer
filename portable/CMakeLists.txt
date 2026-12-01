@@ -8,7 +8,7 @@ if(MSVC)
     add_compile_options(/utf-8 /permissive-)
 endif()
 
-add_library(goldbox_pictures pictures.cpp geo.cpp walls.cpp records.cpp save_map.cpp tlb.cpp vace.cpp cmp.cpp
+add_library(goldbox_pictures pictures.cpp pcx.cpp geo.cpp walls.cpp records.cpp save_map.cpp tlb.cpp vace.cpp cmp.cpp
     ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp hillsfar_c64.cpp pc98.cpp xmi.cpp disk_image.cpp buck_music.cpp hillsfar_quest.cpp frua_records.cpp voc.cpp zounds.cpp audio_resources.cpp)
 target_compile_features(goldbox_pictures PUBLIC cxx_std_17)
 target_include_directories(goldbox_pictures PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -49,6 +49,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(goldbox-pcx-tests tests/pcx.cpp)
+    target_link_libraries(goldbox-pcx-tests PRIVATE goldbox_pictures)
+    add_test(NAME dos-pcx COMMAND goldbox-pcx-tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures/pcx")
     add_executable(goldbox-dos-tests tests/dos_core.cpp)
     target_link_libraries(goldbox-dos-tests PRIVATE goldbox_pictures)
     foreach(section IN ITEMS pictures geo walls records saves tlb vace ending geo-glb cmp packwall anm vault monsters items ecl c64 ilbm frua-records luck disk-images buck hillsfar-quests frua-resources dark-queen-resources zounds audio-resources)
