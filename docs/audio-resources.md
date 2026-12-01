@@ -10,6 +10,9 @@ recognizing a player does not mean its code is executed or its output rendered.
 * `MUSIC.DAX`: GLBR instrument directories, SLBR song/voice directories,
   tempo/volume fields, notes, rests, duration flags and driver controls.
   Covers Buck Rogers, Pools, Death Knights, Gateway and Treasures.
+* Standalone `.SMS` GLBR banks, including Pools' `P1.SMS` and `P3.SMS`:
+  the same instrument/song/event decoder, with offsets relative to the file.
+  These are bank inspections, not rendered audio or MIDI exports.
 * Secret's `SOUND.DAX`: the same GLBR/SLBR family, with its executable driver
   separated from its score. `SndLoad.LoadSound` loads records 1 and 2;
   `PlaySound(0)` starts the introduction.

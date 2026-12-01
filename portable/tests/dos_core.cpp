@@ -1172,6 +1172,20 @@ void buck(const fs::path& dir)
           has_field(score[4], {"Sustain flag", "1"}) && score[5].name == "Rest" &&
           score[6].name == "Reset volume to 127" && score[7].name == "End voice",
           "Buck Rogers SLBR directory, event order or native duration decoding changed");
+    for(const auto* name:{"P1.SMS","P3.SMS","p1.sms"}) {
+        const auto standalone=dir/name;
+        write(standalone,bank);
+        const auto music=read_record_rows(standalone);
+        check(record_kind(standalone)==RecordKind::audio && music.size()==score.size()-1 &&
+              music[0].name=="Standalone GLBR music bank" && music[3].name=="Note 60" &&
+              music[3].fields==score[4].fields && music.back().name=="End voice",
+              "Standalone SMS dispatch or shared music decoding changed");
+    }
+    const auto invalid_sms=dir/"invalid.sms";
+    write(invalid_sms,Bytes{'N','O','P','E'});
+    bool bad_sms=false;
+    try {read_record_rows(invalid_sms);} catch(const std::runtime_error&) {bad_sms=true;}
+    check(bad_sms,"Non-GLBR SMS data was accepted");
     bank.back() = 0;
     bank[bank.size() - 2] = 60;
     dax_bank(music_path, {{1, driver}, {2, bank}});

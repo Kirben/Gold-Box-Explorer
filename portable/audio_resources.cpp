@@ -461,6 +461,7 @@ std::vector<Audio> parse(const std::filesystem::path& path) {
 }
 bool is_audio_resource(const std::filesystem::path& path) {
     const auto name=upper(path.filename().u8string()),ext=upper(path.extension().u8string());
+    if(ext==".SMS") return true;
     if(name=="MUSIC.DAX" || name=="MIDI.DAX" || name=="SOUND.DAX" || name=="MUSIC.SLB" || name=="SOUNDDATA" || name=="PERIODTABLE") return true;
     if(name=="H0" || name=="H0.PRG") return true;
     if(ext==".ADV" || ext==".AD" || ext==".BNK" || ext==".SID" || ext==".SMU" || ext==".SMUS" || ext==".8SVX" || ext==".SLB" || ext==".MX") return true;
@@ -475,6 +476,18 @@ bool is_audio_resource(const std::filesystem::path& path) {
     return false;
 }
 std::vector<RecordRow> read_audio_resources(const std::filesystem::path& path) {
+    if(upper(path.extension().u8string())==".SMS") {
+        const auto bytes=read(path);
+        if(!tag(bytes,0,"GLBR")) throw std::runtime_error("Expected a GLBR music bank in SMS file");
+        auto rows=read_glbr_music({DaxRecord{0,static_cast<unsigned>(bytes.size()),bytes}});
+        if(!rows.empty()) {
+            rows.front().name="Standalone GLBR music bank";
+            for(auto& field:rows.front().fields) if(field.first=="Usage")
+                field.second="Standalone music bank; shares the MUSIC.DAX instrument and score layout";
+            rows.front().fields.emplace_back("Source container","Standalone SMS file; record offsets are file offsets");
+        }
+        return rows;
+    }
     if(upper(path.extension().u8string())==".DAX") {
         const auto records=read_dax(path);
         if(std::any_of(records.begin(),records.end(),[](const DaxRecord& r){return tag(r.bytes,0,"GLBR");})) return read_glbr_music(records);
