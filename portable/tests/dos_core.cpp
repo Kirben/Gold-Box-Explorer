@@ -1132,6 +1132,26 @@ void frua_resources(const fs::path& dir)
 
 void hillsfar_quests(const fs::path& dir)
 {
+    const auto c64_path = dir / "Q1";
+    Bytes native(2 + 512, 255);
+    native[0] = 0; native[1] = 0x20;
+    native[2] = 2; native[3] = 4; // First state at $0402.
+    native[4] = 0xfb; native[5] = 0; // Print message 0.
+    native[6] = 0xfe;
+    native.insert(native.end(), {4,6,6,6, 'H','I',0x80,3,5,16,0});
+    write(c64_path, native);
+    const auto native_rows = read_record_rows(c64_path);
+    check(record_kind(c64_path) == RecordKind::hillsfar_quest &&
+          has_field(native_rows[0], {"Quest states", "1"}) &&
+          has_field(native_rows[1], {"Entry offset", "$0402"}) &&
+          has_field(native_rows[2], {"Message line 1", "HI T[COLOUR 5][WAIT]"}) &&
+          has_field(native_rows.back(), {"Line 1", " T[COLOUR 5][WAIT]"}),
+          "C64 Hillsfar state layout, native dictionary, controls or overlapping texts failed");
+    native[2] = 0; native[3] = 0;
+    write(c64_path, native);
+    bool native_rejected = false;
+    try { read_record_rows(c64_path); } catch (const std::runtime_error&) { native_rejected = true; }
+    check(native_rejected, "Invalid C64 quest state address accepted");
     const auto path = dir / "Qa.bin";
     Bytes code;
     constexpr unsigned operand_sizes[]{2,0,2,2,4,2,3,3,3,2,3,3,0,0,2,3,3,3,3,3,3,3,3,4,3,3,0,0,5,1,1,0,0,0};
@@ -1826,6 +1846,65 @@ void ecl_scripts(const fs::path& dir)
 namespace {
 void c64_assets(const fs::path& dir)
 {
+    const auto native_art = dir / "hillsfar-native";
+    fs::create_directories(native_art);
+    Bytes fighting(4098);
+    fighting[1] = 0x40;
+    fighting[2] = 1; fighting[2 + 36] = 1;
+    fighting[2 + 2048 + 8] = 0x80;
+    const auto fighting_path = native_art / "F3.PRG";
+    write(fighting_path, fighting);
+    const auto fighting_art = read_c64_picture(fighting_path);
+    check(is_c64_picture(fighting_path) && fighting_art.frames.size() == 29 &&
+          fighting_art.frames[0].width == 48 && fighting_art.frames[0].rgba[0] == 255 &&
+          fighting_art.frames[0].rgba[4] == 0, "Hillsfar native 6x6 picture/charset layout failed");
+    Bytes actors(8194);
+    actors[1] = 0x20;
+    actors[2] = 0x80; actors[2 + 256] = 0x40;
+    write(native_art / "F2", actors);
+    const auto actors_art = read_c64_picture(native_art / "F2");
+    check(actors_art.frames.size() == 16 && actors_art.frames[0].width == 48 &&
+          actors_art.frames[0].height == 42 && actors_art.frames[0].rgba[0] == 0 &&
+          actors_art.frames[0].rgba[3] == 255 && actors_art.frames[0].rgba[4] == 129,
+          "Hillsfar native fighting sprite order, palette or black overlay changed");
+    actors[1] = 0x70; write(native_art / "E2", actors);
+    const auto horses = read_c64_picture(native_art / "E2");
+    check(horses.frames.size() == 288 && horses.frames[0].width == 48 && horses.frames[0].height == 30,
+          "Hillsfar horse/rider composition or native palette variants changed");
+    Bytes archery(7527); archery[1] = 0x20;
+    archery[2 + 2 * 64] = 0x80; archery[2 + 3 * 64] = 0x40;
+    archery[2 + 7392 + 3] = 7;
+    write(native_art / "A2", archery);
+    Bytes archer_code(2 + 259); archer_code[1] = 0x50;
+    for(unsigned i=0;i<30;++i){archer_code[2+3+i*2]=0;archer_code[2+4+i*2]=0x51;}
+    for(unsigned i=0;i<10;++i)archer_code[2+63+i]=0xaa;
+    archer_code[2+256]=2;archer_code[2+257]=3;archer_code[2+258]=255;
+    write(native_art / "A0", archer_code);
+    const auto targets = read_c64_picture(native_art / "A2");
+    check(targets.frames.size() == 231 && targets.frames[0].rgba[0] == 0 &&
+          targets.frames[0].rgba[3] == 255 && targets.frames[0].rgba[4] == 255,
+          "Hillsfar archery script graph, colour table or target sprite priority failed");
+    fighting.pop_back(); write(fighting_path, fighting);
+    check(!is_c64_picture(fighting_path), "Truncated Hillsfar native picture bank accepted");
+    const auto hillsfar = dir / "DX";
+    Bytes screen(4050);
+    screen[1] = 0x10;
+    screen[2 + 8] = 0x80; // First row of character 1.
+    screen[2050] = 1;
+    screen[3050] = 2;
+    write(hillsfar, screen);
+    const auto hillsfar_art = read_c64_picture(hillsfar);
+    check(is_c64_picture(hillsfar) && hillsfar_art.frames.size() == 2 &&
+          hillsfar_art.frames[0].width == 320 && hillsfar_art.frames[0].height == 200 &&
+          hillsfar_art.frames[0].rgba[0] == 129 && hillsfar_art.frames[0].rgba[4] == 0 &&
+          hillsfar_art.frames[1].width == 128,
+          "C64 Hillsfar screen offsets or charset sheet failed");
+    const auto chars = dir / "GC.PRG";
+    screen.resize(2050); write(chars, screen);
+    check(is_c64_picture(chars) && read_c64_picture(chars).frames.size() == 1,
+          "C64 Hillsfar standalone charset routing failed");
+    screen.pop_back(); write(chars, screen);
+    check(!is_c64_picture(chars), "Truncated C64 Hillsfar charset accepted");
     const auto native=dir/"native-dispatch";fs::create_directories(native);
     const auto program=[&](const char* name,unsigned load,unsigned size,const Bytes& prefix) {
         Bytes data(size);data[0]=static_cast<std::uint8_t>(load);data[1]=static_cast<std::uint8_t>(load>>8);

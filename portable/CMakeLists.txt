@@ -9,7 +9,7 @@ if(MSVC)
 endif()
 
 add_library(goldbox_pictures pictures.cpp geo.cpp walls.cpp records.cpp save_map.cpp tlb.cpp vace.cpp cmp.cpp
-    ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp pc98.cpp xmi.cpp disk_image.cpp buck_music.cpp hillsfar_quest.cpp frua_records.cpp voc.cpp zounds.cpp audio_resources.cpp)
+    ecl.cpp ecl_containers.cpp amiga_pictures.cpp c64.cpp hillsfar_c64.cpp pc98.cpp xmi.cpp disk_image.cpp buck_music.cpp hillsfar_quest.cpp frua_records.cpp voc.cpp zounds.cpp audio_resources.cpp)
 target_compile_features(goldbox_pictures PUBLIC cxx_std_17)
 target_include_directories(goldbox_pictures PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(NOT WIN32)

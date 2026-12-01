@@ -1762,6 +1762,13 @@ RecordKind record_kind(const std::filesystem::path& path)
     const auto name = upper(path.filename().u8string());
     static const std::regex hillsfar_quest(R"(Q[1-9A-C]\.BIN)");
     if (std::regex_match(name, hillsfar_quest)) return RecordKind::hillsfar_quest;
+    static const std::regex c64_hillsfar_quest(R"(Q[1-9A-C](\.PRG)?)");
+    if (std::regex_match(name, c64_hillsfar_quest)) {
+        std::ifstream stream(path, std::ios::binary);
+        char load[2]{};
+        if (stream.read(load, 2) && load[0] == 0 && load[1] == 0x20)
+            return RecordKind::hillsfar_quest;
+    }
     if (name == "LUCK.DAX" || name == "LUCK.GLB") return RecordKind::luck;
     if (name == "SHIPS.DAX" || name == "SHIPS2.DAX") return RecordKind::countdown_ships;
     if (name == "MUSIC.DAX" && is_buck_music(path)) return RecordKind::buck_music;

@@ -1,4 +1,5 @@
 #include "c64.h"
+#include "hillsfar_c64.h"
 #include "c64_spell_names.h"
 #include "geo.h"
 
@@ -1180,7 +1181,24 @@ bool is_extra_buck_spell_bank(const std::string& name)
 
 bool is_hillsfar_display(const fs::path& path)
 {
-    const auto name = upper(path.filename().u8string());
+    auto name = upper(path.filename().u8string());
+    if (name.size() > 4 && name.substr(name.size() - 4) == ".PRG") name.resize(name.size() - 4);
+    const bool screen_bank = name == "DX" || name == "WF" || name == "WC" || name == "WT" ||
+        name == "WM" || name == "CW" || name == "A1" || name == "PX" || name == "FG" || name == "MS" ||
+        name == "F1" || name == "CG1";
+    const bool charset = name == "GC";
+    if (screen_bank || charset) {
+        std::error_code error;
+        const auto size = fs::file_size(path, error);
+        if (error || (charset ? size != 2050 :
+            size != 4050 && !(name == "WF" && size == 6978) &&
+            !(name == "WC" && size == 5899) && !(name == "WM" && size == 5539) &&
+            !(name == "F1" && size == 4530) && !(name == "CG1" && size == 5634))) return false;
+        std::ifstream stream(path, std::ios::binary);
+        char load[2]{};
+        return stream.read(load, 2) && load[0] == 0 &&
+            (load[1] == 0x10 || (screen_bank && (load[1] == 0x20 || load[1] == 0x30 || load[1] == 0x40)));
+    }
     const bool bitmap = name == "T0" || name == "T0.PRG";
     const bool credits = name == "CR" || name == "CR.PRG";
     if (!bitmap && !credits && name != "T1" && name != "T1.PRG")
@@ -1196,6 +1214,41 @@ bool is_hillsfar_display(const fs::path& path)
 
 PictureArchive hillsfar_display(const fs::path& path, const Bytes& bytes)
 {
+    auto name = upper(path.stem().u8string());
+    if (name != "T0" && name != "T1" && name != "CR") {
+        PictureArchive archive;
+        // Native H0 $34F0 skips $800 charset bytes, copies $3E8 screen
+        // bytes to $CC00, then $3E8 colour bytes to $D800. $37A5 copies
+        // the charset to $D000. Extended 1.2 files retain that prefix.
+        if (bytes.size() >= 4050) {
+            auto screen = image(0, 0, 320, 200);
+            const bool multi = name != "FG" && name != "DX";
+            const unsigned first = name == "A1" ? 5 : name == "F1" ? 12 : 9;
+            const unsigned second = name == "A1" ? 9 : name == "F1" ? 2 : name == "CG1" ? 11 : 12;
+            for (unsigned i = 0; i < 1000; ++i) {
+                const auto code = bytes[2050 + i];
+                const auto ink = bytes[3050 + i] & 15;
+                cell(screen, i % 40 * 8, i / 40 * 8, bytes.data() + 2 + code * 8,
+                    ink, 0, first, second, multi && (ink & 8) != 0, false);
+            }
+            archive.frames.push_back(std::move(screen));
+            archive.frame_labels.push_back(name + " character screen");
+        }
+        auto sheet = image(1, 0, 128, 128);
+        for (unsigned code = 0; code < 256; ++code)
+            cell(sheet, code % 16 * 8, code / 16 * 8, bytes.data() + 2 + code * 8,
+                1, 0, 0, 0, false, false);
+        archive.frames.push_back(std::move(sheet));
+        archive.frame_labels.push_back(name + " 8x8 character sheet (monochrome)");
+        archive.information = "C64 Hillsfar character bank. Native character screen and colour RAM layout.\n"
+            "Caller palette/mode: H0 $1983 (main), H0 $1D99 (DX high resolution), C0 $5464 (FG high resolution), "
+            "A0 $5F9E (A1: 5/9), F0 $542C (F1: 12/2), CG0 $543B (CG1: 9/11).\n";
+        if (bytes.size() > 4050)
+            archive.information += std::to_string(bytes.size() - 4050) +
+                " bytes follow the screen prefix; the native screen-copy routines do not consume these bytes.\n";
+        append_hillsfar_c64_creation(path, archive);
+        return archive;
+    }
     if (bytes.size() == 6221) {
         auto frame = image(0, 0, 320, 200);
         // H0 copies the first $800 bytes of CR to the charset, then
@@ -1263,7 +1316,7 @@ bool is_c64_picture(const fs::path& path)
     return name == "TITLEPG.PRG" || name == "INIT.PRG" || name == "CHARSET.PRG" ||
            name == "SPR.TP" || name == "SPELLE65.PRG" || name == "SPELLE66.PRG" || name == "SPELLE64.PRG" ||
            name == "COM.PREP.PRG" || name == "SQRPACI00.PRG" || name == "FINAL.PRG" ||
-           name == "GE031.PRG" || is_extra_buck_spell_bank(name) || is_hillsfar_display(path) ||
+           name == "GE031.PRG" || is_extra_buck_spell_bank(name) || is_hillsfar_display(path) || is_hillsfar_c64_art(path) ||
            std::regex_match(name, graphics);
 }
 
@@ -1845,6 +1898,7 @@ std::vector<RecordRow> read_c64_records(const fs::path& path)
 
 PictureArchive read_c64_picture(const fs::path& path)
 {
+    if (is_hillsfar_c64_art(path)) return read_hillsfar_c64_art(path);
     const auto name = upper(path.filename().u8string());
     const auto bytes = read_prg(path);
     PictureArchive result;
