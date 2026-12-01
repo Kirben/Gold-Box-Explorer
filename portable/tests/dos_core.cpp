@@ -2163,6 +2163,44 @@ static void ilbm(const fs::path& dir)
 
 static void frua_records(const fs::path& dir)
 {
+    for (unsigned stride : {18u, 20u}) {
+        const auto amiga_dir = dir / ("amiga-items-" + std::to_string(stride));
+        fs::create_directories(amiga_dir);
+        const auto definitions = amiga_dir / "item.dat";
+        const auto properties = amiga_dir / "Items.dat";
+        if (stride == 18) write(amiga_dir / "GAME.FON", Bytes(768));
+        Bytes templates(254 * stride), base_table(2048);
+        auto* b = templates.data();
+        b[0] = 1;
+        b[stride == 20 ? 4 : 3] = 18; // Long Sword
+        const unsigned weight = stride == 20 ? 10 : 4;
+        const unsigned price = stride == 20 ? 14 : 6;
+        b[weight] = 1; b[weight + 1] = 44; // 300, big endian
+        b[price] = 0x12; b[price + 1] = 0x34;
+        b[stride == 20 ? 5 : 8] = 255;
+        b[stride == 20 ? 6 : 9] = 254;
+        b[stride == 20 ? 12 : 13] = 7;
+        b[stride == 20 ? 17 : 15] = 50;
+        base_table[16 + 1] = 2;
+        write(definitions, templates); write(properties, base_table);
+        const auto rows = read_record_rows(definitions);
+        check(rows.size() == 254 && rows[0].id == 1 && rows.back().id == 254 &&
+              rows[0].name == "Long Sword" && has_field(rows[0], {"Weight", "300"}) &&
+              has_field(rows[0], {"Price", "4660"}) && has_field(rows[0], {"Magic bonus", "-1"}) &&
+              has_field(rows[0], {"Save bonus", "-2"}) && has_field(rows[0], {"Quantity", "7"}) &&
+              has_field(rows[0], {"Magical effect code", "50"}) &&
+              has_field(rows[0], {"Hands required", "2"}), "Amiga item offsets or byte order changed");
+        const auto bases = read_record_rows(properties);
+        check(bases.size() == 128 && bases[1].id == 1 &&
+              has_field(bases[1], {"Hands required", "2"}),
+              "Amiga ITEMS.DAT displayed definitions instead of the base table");
+        fs::remove(properties);
+        check(read_record_rows(definitions).size() == 254, "Amiga definitions require a base table");
+        templates.pop_back(); write(definitions, templates);
+        bool rejected = false;
+        try { read_record_rows(definitions); } catch (const std::runtime_error&) { rejected = true; }
+        check(rejected, "Truncated Amiga item definition table accepted");
+    }
     const auto items = dir / "item.dat";
     const auto base = dir / "ITEMS.DAT";
     Bytes base_data(128 * 16);

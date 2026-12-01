@@ -786,6 +786,76 @@ std::vector<RecordRow> read_base_items(const std::filesystem::path& path)
     return rows;
 }
 
+bool amiga_item_directory(const std::filesystem::path& directory)
+{
+    std::error_code error;
+    for (std::filesystem::directory_iterator it(directory, error), end;
+         !error && it != end; it.increment(error)) {
+        const auto name = upper(it->path().filename().u8string());
+        if (name != "GAME.FON" && name != "ALWAYS.TLB") continue;
+        std::error_code entry_error;
+        if (!it->is_regular_file(entry_error)) continue;
+        if (name == "GAME.FON" && it->file_size(entry_error) == 768 && !entry_error) return true;
+        if (name == "ALWAYS.TLB") {
+            std::ifstream stream(it->path(), std::ios::binary);
+            char signature[4]{};
+            if (stream.read(signature, 4) && std::string_view(signature, 4) == "GLIB") return true;
+        }
+    }
+    return false;
+}
+
+std::vector<RecordRow> read_amiga_item_definitions(const std::vector<std::uint8_t>& items,
+                                                  const std::vector<std::uint8_t>& base_items,
+                                                  unsigned stride)
+{
+    if (!base_items.empty() && base_items.size() != 2048)
+        throw std::runtime_error("Expected 128 Amiga ITEMS.DAT base records");
+    std::vector<RecordRow> rows;
+    for (unsigned i = 0; i < 254; ++i) {
+        const auto* b = items.data() + i * stride;
+        const bool pools = stride == 20;
+        const unsigned name_offset = pools ? 2 : 1;
+        RecordRow row{i + 1, 0, {}, {{"Format", pools ? "Amiga Pools of Darkness item definition" :
+                                                     "Amiga Dark Queen of Krynn item definition"}}};
+        for (const unsigned offset : {name_offset + 2, name_offset + 1, name_offset}) {
+            const auto code = b[offset];
+            if (!code) continue;
+            if (!row.name.empty()) row.name += ' ';
+            // These tables are present verbatim in the original Amiga programs.
+            if (code == 63) row.name += "Saphire";
+            else if (code == 119) row.name += "Electrical Immunity";
+            else if (code == 144 && !pools) row.name += "Proof vs Poison";
+            else if (code < (pools ? 138u : unsigned(std::size(frua_item_components))))
+                row.name += frua_item_components[code];
+            else row.name += '[' + std::to_string(code) + ']';
+        }
+        if (b[0] == 255) row.name = "Empty template";
+        else if (row.name.empty()) row.name = "Item " + std::to_string(i + 1);
+        field(row, "Item ID", i + 1);
+        field(row, "File offset", i * stride);
+        field(row, "Base item type", b[0]);
+        row.fields.emplace_back("Name component IDs", std::to_string(b[name_offset + 2]) + ", " +
+            std::to_string(b[name_offset + 1]) + ", " + std::to_string(b[name_offset]));
+        field(row, "Weight", amiga_word(b, pools ? 10 : 4));
+        field(row, "Price", amiga_word(b, pools ? 14 : 6));
+        field(row, "Magic bonus", signed_byte(b[pools ? 5 : 8]));
+        field(row, "Save bonus", signed_byte(b[pools ? 6 : 9]));
+        field(row, "Readied", b[pools ? 7 : 10]);
+        field(row, "Identification flags", b[pools ? 8 : 11]);
+        field(row, "Cursed", b[pools ? 9 : 12]);
+        field(row, "Quantity", b[pools ? 12 : 13]);
+        field(row, "Charges", b[pools ? 16 : 14]);
+        field(row, "Magical effect code", b[pools ? 17 : 15]);
+        field(row, "Special code", b[pools ? 18 : 16]);
+        if (std::size_t(b[0] + 1) * 16 <= base_items.size())
+            base_item_fields(row, base_items.data() + b[0] * 16);
+        row.fields.emplace_back("Stored bytes", raw_bytes(b, 0, stride));
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 std::vector<RecordRow> read_frua_items(const std::filesystem::path& path)
 {
     const auto directory = path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path();
@@ -803,6 +873,12 @@ std::vector<RecordRow> read_frua_items(const std::filesystem::path& path)
         return read_base_items(base);
     const auto items = read_record_file(definitions);
     const auto base_items = base.empty() ? std::vector<std::uint8_t>{} : read_record_file(base);
+    const bool amiga = items.size() == 254 * 20 ||
+        (items.size() == 254 * 18 && amiga_item_directory(directory));
+    if (amiga) {
+        if (upper(path.filename().u8string()) == "ITEMS.DAT") return read_base_items(path);
+        return read_amiga_item_definitions(items, base_items, items.size() == 254 * 20 ? 20 : 18);
+    }
     constexpr unsigned count = 254, base_stride = 16;
     const auto stride = items.size() / count;
     if ((stride != 17 && stride != 18) || items.size() != count * stride)
