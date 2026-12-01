@@ -10,6 +10,7 @@
 #include "ecl_containers.h"
 #include "walls.h"
 #include "records.h"
+#include "audio_resources.h"
 #include "save_map.h"
 #include "xmi.h"
 #include "disk_image.h"
@@ -624,7 +625,12 @@ public:
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { export_script_listing(false); }, export_script_id);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { export_script_listing(true); }, export_scripts_id);
         Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) {
-            event.Enable(selected_record(goldbox::RecordKind::sound_samples) >= 0);
+            const auto selected=selected_record(goldbox::RecordKind::audio);
+            const auto& rows=record_list_->rows();
+            const bool sample=selected>=0 && static_cast<std::size_t>(selected)<rows.size() &&
+                std::find(rows[selected].fields.begin(),rows[selected].fields.end(),
+                          goldbox::Field{"WAV export","Available"})!=rows[selected].fields.end();
+            event.Enable(selected_record(goldbox::RecordKind::sound_samples) >= 0 || sample);
         }, export_sample_id);
         Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) {
             event.Enable(selected_record(goldbox::RecordKind::xmi) >= 0);
@@ -1102,7 +1108,8 @@ private:
     void export_audio(bool midi)
     {
         const auto archive_index = files_->GetSelection();
-        const auto selected = selected_record(midi ? goldbox::RecordKind::xmi : goldbox::RecordKind::sound_samples);
+        const auto selected = selected_record(midi ? goldbox::RecordKind::xmi :
+            record_kind_==goldbox::RecordKind::audio ? goldbox::RecordKind::audio : goldbox::RecordKind::sound_samples);
         const auto& records = record_list_->rows();
         if (archive_index == wxNOT_FOUND || selected < 0 || static_cast<std::size_t>(selected) >= records.size())
             return;
@@ -1114,7 +1121,8 @@ private:
         const auto title = midi ? "Export Selected Sequence" : "Export Selected Sample";
         const auto filter = midi ? "MIDI files (*.mid)|*.mid" : "WAV audio (*.wav)|*.wav";
         if (save_export(archive, title, name, filter, [&] {
-                return midi ? goldbox::xmi_sequence_midi(archive, id) : goldbox::sample_wav(archive, id);
+                return midi ? goldbox::xmi_sequence_midi(archive, id) : record_kind_==goldbox::RecordKind::audio ?
+                    goldbox::audio_resource_wav(archive,id) : goldbox::sample_wav(archive, id);
             }))
             SetStatusText(midi ? wxString::Format("Exported sequence %u as MIDI", id + 1) :
                                  wxString::Format("Exported sample %u as WAV", id));

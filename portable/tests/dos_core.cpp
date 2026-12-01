@@ -3,6 +3,7 @@
 #include "geo.h"
 #include "pictures.h"
 #include "records.h"
+#include "audio_resources.h"
 #include "ecl.h"
 #include "c64.h"
 #include "save_map.h"
@@ -797,6 +798,90 @@ bool has_field(const RecordRow& row, const Field& field)
     return std::find(row.fields.begin(), row.fields.end(), field) != row.fields.end();
 }
 
+void audio_resources(const fs::path& dir)
+{
+    const auto p=dir/"sample";
+    const auto be=[](Bytes& b,unsigned v,unsigned n) {for(unsigned i=0;i<n;++i)b.push_back(static_cast<std::uint8_t>(v>>(8*(n-1-i))));};
+    const auto chunk=[&](Bytes& b,const char* id,const Bytes& data) {
+        b.insert(b.end(),id,id+4);be(b,static_cast<unsigned>(data.size()),4);b.insert(b.end(),data.begin(),data.end());
+        if(data.size()&1)b.push_back(0);
+    };
+    const auto form=[&](const char* type,const Bytes& chunks) {
+        Bytes b{'F','O','R','M'};be(b,static_cast<unsigned>(chunks.size()+4),4);b.insert(b.end(),type,type+4);b.insert(b.end(),chunks.begin(),chunks.end());return b;
+    };
+    Bytes h(20);h[3]=3;h[12]=0x1f;h[13]=0x40;h[14]=1;h[17]=1;
+    Bytes chunks;chunk(chunks,"VHDR",h);chunk(chunks,"NAME",Bytes{'O','d','d'});chunk(chunks,"BODY",Bytes{0x80,0,0x7f});
+    write(p,form("8SVX",chunks));
+    auto rows=read_record_rows(p);
+    check(record_kind(p)==RecordKind::audio && rows.size()==1 && rows[0].name=="Odd" && has_field(rows[0],{"WAV export","Available"}),"8SVX metadata or dispatch failed");
+    auto wav=audio_resource_wav(p,0);
+    check(wav.size()==48 && wav[4]==40 && wav[40]==3 && wav[44]==0 && wav[45]==128 && wav[46]==255 && wav[47]==0,"8SVX signed PCM conversion or WAV odd padding failed");
+    h[15]=1;chunks.clear();chunk(chunks,"VHDR",h);chunk(chunks,"BODY",Bytes{0,0,0x89});write(p,form("8SVX",chunks));
+    wav=audio_resource_wav(p,0);
+    check(wav[44]==128 && wav[45]==129,"Fibonacci delta nibble order failed");
+    chunks.clear();chunk(chunks,"SHDR",Bytes{60,0,127,1});chunk(chunks,"TRAK",Bytes{129,3,60,4,128,4,137,0});
+    write(p,form("SMUS",chunks));rows=read_record_rows(p);
+    check(rows.size()==5 && rows[1].name=="Instrument" && rows[2].name=="Note 60" && rows[4].name=="End track","SMUS event decoding failed");
+    auto malformed=form("SMUS",chunks);malformed.pop_back();write(p,malformed);bool rejected=false;
+    try {read_record_rows(p);} catch(const std::exception&) {rejected=true;}
+    check(rejected,"Truncated audio FORM accepted");
+    const auto timbre=dir/"INSTR.AD";
+    write(timbre,Bytes{2,1,8,0,0,0,255,255,4,0,0x21,0x43});rows=read_record_rows(timbre);
+    check(rows.size()==1 && has_field(rows[0],{"Bank","1"}) && has_field(rows[0],{"Patch","2"}) && has_field(rows[0],{"Definition data","$21 $43"}),"AIL timbre index or short terminator failed");
+    const auto driver=dir/"ADLIB.ADV";Bytes adv(48);adv[0]=32;std::copy_n("Copyright Test",14,adv.begin()+2);adv[32]=100;adv[34]=44;adv[36]=255;adv[37]=255;write(driver,adv);
+    rows=read_record_rows(driver);check(rows.size()==2 && rows[1].name=="Driver function 100","AIL function table decoding failed");
+    const auto song=dir/"test.sid";Bytes sid(120);std::copy_n("PSID",4,sid.begin());sid[5]=2;sid[7]=118;sid[15]=1;sid[17]=1;std::copy_n("Test title",10,sid.begin()+22);write(song,sid);
+    rows=read_record_rows(song);check(rows.size()==1 && rows[0].name=="Test title" && has_field(rows[0],{"Songs","1"}),"SID header decoding failed");
+    const auto mx=dir/"test.mx";Bytes m{'M','X','T','X',0,120,0,0,0,1,0,0,0,1,255,0,0,0,0,0,0,0};write(mx,m);
+    rows=read_record_rows(mx);check(rows.size()==2 && rows[1].name=="End score","MaxTrax score decoding failed");
+    const auto slb=dir/"CURSE.SLB";
+    Bytes library{'S','L','B','R',0,0,0,32,1,0,0,0,0,18,60,0,127,1,0,0,0,4,0,0,0,0,0,0,60,1,137,0};write(slb,library);
+    rows=read_record_rows(slb);check(rows.size()==3 && rows[1].name=="Note 60" && rows[2].name=="End track","Amiga named SLBR library failed");
+    const auto fx=dir/"SOUNDFX.PRG";Bytes prg(1050);prg[1]=64;prg[2]=0x4c;prg[3]=0x13;prg[4]=0xb2;prg[5]=0x4c;prg[8]=0x4c;prg[19]=0xd6;prg[20]=0xb5;
+    for(unsigned i=0;i<21;++i)prg[2+0x3d6+i*2]=42;
+    write(fx,prg);rows=read_record_rows(fx);
+    check(rows.size()==8 && has_field(rows[7],{"Selector","6"}),"Later C64 effect runtime relocation or selector count failed");
+    const auto krynn=dir/"SOUND.DAX";Bytes score(125);score[0]=125;
+    const Bytes events{0xc0,2,0,0x90,60,127,4,60,0,1,0xfc,0};score.insert(score.end(),events.begin(),events.end());dax(krynn,1,score);
+    rows=read_record_rows(krynn);check(rows.size()==5 && rows[1].name=="Select instrument" && rows[3].name=="Note on" && rows[4].name=="End score","Krynn score running status failed");
+}
+
+void zounds(const fs::path& dir)
+{
+    const auto path=dir/"ZOUNDS.DAX";
+    std::vector<std::pair<unsigned,Bytes>> bank;
+    const unsigned ids[]{2,4,5,7,8,9,10,11,12};
+    const unsigned sizes[]{1756,2370,4956,1032,2160,1048,132,2546,2156};
+    for(unsigned i=0;i<9;++i) bank.push_back({ids[i],Bytes(sizes[i],128)});
+    dax_bank(path,bank);
+    auto rows=read_record_rows(path);
+    check(record_kind(path)==RecordKind::zounds && rows.size()==9,"ZOUNDS dispatch failed");
+    check(rows[6].name=="Footsteps" && has_field(rows[6],{"DOS playback rate","8107 Hz"}),"Gateway step command or rate changed");
+    check(has_field(rows[5],{"Logical sound command","9 (also commands 3 and 6, remapped to 9)"}),"Gateway command aliases lost");
+    bank.clear();
+    const unsigned later[]{2468,558,2004,4956,1860,1804,3662,1344,1772,1804,778};
+    for(unsigned i=0;i<11;++i) bank.push_back({i+1,Bytes(later[i],128)});
+    dax_bank(path,bank);
+    rows=read_record_rows(path);
+    check(rows[8].name=="Footsteps" && has_field(rows[8],{"Logical sound command","10"}) &&
+          has_field(rows[8],{"DOS playback rate","9000 Hz"}),"Pools command offset changed");
+    bank[8].second.resize(132);
+    dax_bank(path,bank);
+    rows=read_record_rows(path);
+    check(has_field(rows[0],{"Bank profile","Treasures of the Savage Frontier"}),"Treasures bank detection failed");
+    // A small, unknown bank must still expose its embedded asset without invented commands.
+    Bytes iff{'F','O','R','M',0,0,0,18,'8','S','V','X','N','A','M','E',0,0,0,5,'T','e','s','t',0,0};
+    for(auto& v:iff) v^=128;
+    dax(path,1,iff);
+    rows=read_record_rows(path);
+    check(has_field(rows[0],{"Embedded asset name","Test"}) &&
+          has_field(rows[0],{"Bank profile","Unverified bank layout"}),"Unknown ZOUNDS IFF metadata failed");
+    iff.pop_back(); dax(path,1,iff);
+    bool rejected=false;
+    try {read_record_rows(path);} catch(const std::exception&) {rejected=true;}
+    check(rejected,"Truncated ZOUNDS IFF accepted");
+}
+
 void dark_queen_resources(const fs::path& dir)
 {
     const auto font=dir/"GAME.FON";
@@ -1101,7 +1186,7 @@ void buck(const fs::path& dir)
     catch (const std::runtime_error&) { rejected = true; }
     check(rejected, "Out-of-range Buck Rogers voice offset was accepted");
     dax(music_path, 1, Bytes{1,2,3});
-    check(record_kind(music_path) == RecordKind::none, "Other games' music banks were misclassified");
+    check(record_kind(music_path) == RecordKind::audio, "Legacy music inspection dispatch failed");
 }
 
 void records(const fs::path& dir)
@@ -2109,6 +2194,8 @@ int main(int argc, char** argv)
         else if (name == "hillsfar-quests") hillsfar_quests(dir);
         else if (name == "frua-resources") frua_resources(dir);
         else if (name == "dark-queen-resources") dark_queen_resources(dir);
+        else if (name == "zounds") zounds(dir);
+        else if (name == "audio-resources") audio_resources(dir);
         else if (name == "saves") saves(dir);
         else throw std::runtime_error("Unknown DOS regression test");
     } catch (const std::exception& error) {

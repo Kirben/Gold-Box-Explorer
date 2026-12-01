@@ -14,7 +14,8 @@ using Bytes = std::vector<std::uint8_t>;
 bool tag(const Bytes& b, std::size_t at, std::string_view value)
 {
     return at <= b.size() && value.size() <= b.size() - at &&
-        std::equal(value.begin(), value.end(), b.begin() + at);
+        std::equal(value.begin(), value.end(), b.begin() + at,
+                   [](char a,std::uint8_t c){return static_cast<unsigned char>(a)==c;});
 }
 
 unsigned be16(const Bytes& b, std::size_t p)
@@ -69,15 +70,22 @@ bool is_buck_music(const std::filesystem::path& path)
 
 std::vector<RecordRow> read_buck_music(const std::filesystem::path& path)
 {
+    return read_glbr_music(read_dax(path), true);
+}
+
+std::vector<RecordRow> read_glbr_music(const std::vector<DaxRecord>& records, bool buck)
+{
     std::vector<RecordRow> rows;
-    for (const auto& record : read_dax(path)) {
+    for (const auto& record : records) {
         const auto& b = record.bytes;
-        if (record.id == 1) {
+        if (!tag(b, 0, "GLBR")) {
+            if (b.size()<10 || !tag(b,0,std::string_view("\x55\x8b\xec\x1e\x06\x8c\xc8\x05",8)))
+                throw std::runtime_error("Unrecognized legacy music driver");
             RecordRow row{record.id, 0, "PC-speaker/Tandy music driver", {}};
             field(row, "Code bytes", b.size());
             row.fields.emplace_back("Format", "16-bit DOS executable code; COM entry $100");
             row.fields.emplace_back("Commands", "0 install; 1 start song; 2 status; 3 stop");
-            row.fields.emplace_back("Countdown usage", "Music.LoadDriverCode; MusDrv.DriverCall");
+            row.fields.emplace_back("Original callers", "Music.LoadDriverCode / SndLoad.LoadSound; MusDrv.DriverCall");
             rows.push_back(std::move(row));
             continue;
         }
@@ -98,12 +106,27 @@ std::vector<RecordRow> read_buck_music(const std::filesystem::path& path)
         field(summary, "Decoded bytes", b.size());
         field(summary, "SLBR offset", library);
         field(summary, "Songs", songs);
-        summary.fields.emplace_back("Instrument data", "GLBR timbre definitions are not decoded");
-        summary.fields.emplace_back("Usage", record.id == 2 ? "Countdown loads this bank at startup" :
-            "Additional bank; no Music.LoadMusicBank call selects this record");
-        summary.fields.emplace_back("Matrix Cubed", "The inspected bank matches Countdown; Matrix uses BUCK*.XMI");
+        if (buck) {
+            summary.fields.emplace_back("Usage", record.id == 2 ? "Countdown loads this bank at startup" :
+                "Additional bank; no Music.LoadMusicBank call selects this record");
+            summary.fields.emplace_back("Matrix Cubed", "The inspected bank matches Countdown; Matrix uses BUCK*.XMI");
+        } else summary.fields.emplace_back("Usage", "Music.StartMusic selects this DAX record; record 1 is used by Intro in Pools, Death Knights, Gateway and Treasures");
         rows.push_back(std::move(summary));
         unsigned slot = 1;
+        const auto instruments=be16(b,10);
+        if(instruments>(library-12)/2) throw std::runtime_error("Invalid GLBR instrument directory");
+        std::size_t instrument_at=12+instruments*2;
+        for(unsigned i=0;i<instruments;++i) {
+            const auto n=be16(b,12+2*i);
+            if(n>library-instrument_at) throw std::runtime_error("GLBR instrument outside library");
+            RecordRow instrument{record.id,slot++,"Instrument "+std::to_string(i),{}};
+            field(instrument,"Record offset",instrument_at);field(instrument,"Definition bytes",n);
+            std::string values;
+            for(std::size_t j=0;j<n;++j) values+=(j ? " " : "")+hex(b[instrument_at+j]);
+            instrument.fields.emplace_back("Definition data",values);
+            instrument.fields.emplace_back("Interpretation","Native driver instrument/envelope bytes; not General MIDI patch names");
+            rows.push_back(std::move(instrument));instrument_at+=n;
+        }
         for (unsigned song = 0; song < songs; ++song) {
             const auto offset = be16(b, library + 10 + song * 2);
             const auto next = be16(b, library + 12 + song * 2);

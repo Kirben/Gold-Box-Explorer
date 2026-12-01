@@ -12,6 +12,8 @@
 #include "hillsfar_quest.h"
 #include "frua_records.h"
 #include "voc.h"
+#include "zounds.h"
+#include "audio_resources.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1676,6 +1678,7 @@ SoundBank read_sound_bank(const std::filesystem::path& path)
 
 RecordKind record_kind(const std::filesystem::path& path)
 {
+    if (upper(path.filename().string()) == "ZOUNDS.DAX") return RecordKind::zounds;
     if (is_ecl_archive(path))
         return RecordKind::ecl;
     if (is_c64_record(path))
@@ -1686,6 +1689,7 @@ RecordKind record_kind(const std::filesystem::path& path)
     if (name == "LUCK.DAX" || name == "LUCK.GLB") return RecordKind::luck;
     if (name == "SHIPS.DAX" || name == "SHIPS2.DAX") return RecordKind::countdown_ships;
     if (name == "MUSIC.DAX" && is_buck_music(path)) return RecordKind::buck_music;
+    if (is_audio_resource(path)) return RecordKind::audio;
     if (name == "ITEMS" || name == "ITEMS.1") return RecordKind::base_items;
     if (name == "ITEM.DAT" || name == "ITEMS.DAT") return RecordKind::frua_items;
     if (name == "GAME001.DAT" || name == "GAME.GLB") return RecordKind::frua_design;
@@ -1744,6 +1748,8 @@ RecordKind record_kind(const std::filesystem::path& path)
 std::vector<RecordRow> read_record_rows(const std::filesystem::path& path)
 {
     const auto kind = record_kind(path);
+    if (kind == RecordKind::zounds) return read_zounds_rows(path);
+    if (kind == RecordKind::audio) return read_audio_resources(path);
     if (kind == RecordKind::dos_party)
         return read_party_save(path);
     if (kind == RecordKind::hillsfar_character) {
