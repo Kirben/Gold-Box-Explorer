@@ -508,6 +508,11 @@ void read_tiles(const Library& library, bool external_only, Palette& palette,
 
 bool amiga_palette(Slice record, Palette& palette)
 {
+    // Curse BIGPIC 122 ends with an empty palette/control entry. It has no
+    // pixels or RGB data and leaves the active palette unchanged.
+    if (record.size == 8 && record.byte(7) == 8 &&
+        std::all_of(record.data, record.data + 7, [](auto byte) { return byte == 0; }))
+        return true;
     if (record.size < 8 || (record.byte(7) != 8 && record.byte(7) != 232) ||
         (record.size != 56 && record.size != 104))
         return false;

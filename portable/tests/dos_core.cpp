@@ -355,6 +355,20 @@ void tlb(const fs::path& dir)
           amiga.frames[0].rgba[4] == 160 && amiga.frames[0].rgba[7] == 255 &&
           amiga.frames[1].rgba[4] == 160, "Amiga TILE endian, palette, mask or RLE mismatch");
 
+    const Bytes empty_palette{0,0,0,0,0,0,0,8};
+    write(amiga_path, tlb_library("GLIB", {{0,1,0,122,0,1},
+        tlb_library("TILE", {amiga_palette, masked, compressed, empty_palette}, false, true)}, true, true));
+    const auto with_control = read_tlb(amiga_path);
+    check(with_control.skipped_ids.empty() && with_control.frames.size() == 2 &&
+          with_control.frames[0].rgba == amiga.frames[0].rgba &&
+          with_control.frames[1].rgba == amiga.frames[1].rgba,
+          "Empty Amiga palette control was skipped or changed the decoded frames");
+    auto invalid_palette = empty_palette;
+    invalid_palette[0] = 1;
+    write(amiga_path, tlb_library("TILE", {invalid_palette}, false, true));
+    check(read_tlb(amiga_path).skipped_ids == std::vector<unsigned>{0},
+          "Malformed Amiga palette was silently accepted as an empty control");
+
     Bytes amiga_map(1024);
     amiga_map[0] = 0x10;
     amiga_map[512] = 1;
