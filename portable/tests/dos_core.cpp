@@ -902,6 +902,12 @@ void audio_resources(const fs::path& dir)
 
 void zounds(const fs::path& dir)
 {
+    // PETSCII filenames may contain private-use Unicode characters with no
+    // Windows ANSI representation. Dispatch must not narrow through ANSI.
+    const auto unicode_name = dir / fs::u8path("\xEE\x81\x81\xE9\x9B\xAA.PRG");
+    write(unicode_name, {});
+    check(record_kind(unicode_name) == RecordKind::none,
+          "Unicode filename failed before record dispatch");
     const auto path=dir/"ZOUNDS.DAX";
     std::vector<std::pair<unsigned,Bytes>> bank;
     const unsigned ids[]{2,4,5,7,8,9,10,11,12};

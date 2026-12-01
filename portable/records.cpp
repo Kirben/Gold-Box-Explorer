@@ -1678,7 +1678,7 @@ SoundBank read_sound_bank(const std::filesystem::path& path)
 
 RecordKind record_kind(const std::filesystem::path& path)
 {
-    if (upper(path.filename().string()) == "ZOUNDS.DAX") return RecordKind::zounds;
+    if (upper(path.filename().u8string()) == "ZOUNDS.DAX") return RecordKind::zounds;
     if (is_ecl_archive(path))
         return RecordKind::ecl;
     if (is_c64_record(path))
