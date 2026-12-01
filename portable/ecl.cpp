@@ -3,6 +3,7 @@
 #include "ecl_ops.h"
 #include "pc98.h"
 #include "tlb.h"
+#include "c64.h"
 
 #include <algorithm>
 #include <cctype>
@@ -387,8 +388,10 @@ bool is_ecl_archive(const std::filesystem::path& path)
     if (stem.compare(0, 3, "ECL") != 0)
         return false;
     const auto suffix = stem.substr(3);
-    if (extension == ".PRG")
+    if (extension == ".PRG") {
+        if(is_c64_native_program(path))return false;
         return suffix.size() == 2 && suffix.find_first_not_of("0123456789ABCDEF") == std::string::npos;
+    }
     if (extension == ".DAX" && suffix == "DEMO")
         return true;
     return (extension == ".DAX" || extension == ".GLB") &&

@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -42,6 +43,45 @@ Bytes read_prg(const fs::path& path)
 unsigned word(const Bytes& b, std::size_t at)
 {
     return unsigned(b.at(at)) | unsigned(b.at(at + 1)) << 8;
+}
+
+enum class NativeResource { none, ecl_engine, services, drive, ending };
+
+bool native_candidate(const std::string& name)
+{
+    return name=="ECL64.PRG" || name=="ECL65.PRG" || name=="PIC64.PRG" || name=="FINAL.PRG";
+}
+
+NativeResource native_resource(const std::string& name,const Bytes& header,std::size_t size)
+{
+    if(!native_candidate(name) || header.size()<22)return NativeResource::none;
+    const auto matches=[&](std::size_t at,std::initializer_list<unsigned> bytes) {
+        if(at>header.size() || bytes.size()>header.size()-at)return false;
+        return std::equal(bytes.begin(),bytes.end(),header.begin()+at);
+    };
+    const auto load=word(header,0);
+    if(name=="PIC64.PRG" && size==738 && (load==0x0400 || load==0x3000 || load==0x4000) &&
+       std::all_of(header.begin()+2,header.begin()+18,[](auto b){return b==0xa0;}) &&
+       matches(18,{0x78,0xa9,0x7a,0x8d,0x02,0x18,0xad,0x00,0x1c,0x09,0x0c,0x8d,0x00,0x1c}))
+        return NativeResource::drive;
+    if(load!=0x1000 && load!=0x1220 && load!=0x3000 && load!=0x4000)return NativeResource::none;
+    // A real ECL starts with five $01,$01 jump entries. Do not exclude an
+    // otherwise valid script merely because its number is $64 or $65.
+    if(matches(2,{1,1}))return NativeResource::none;
+    if(name=="ECL64.PRG" &&
+       (matches(2,{0x20,0x1c,0x80,0x8d,0x54,0x94,0x30,0x0f,0xb0,0x0d,0x20}) ||
+        matches(2,{0xa9,0x00,0x8d,0xcc,0xbe,0x20,0x28,0x80,0x8d,0x6c,0xbe}) ||
+        (load==0x1000 && matches(2,{0x20,0xb7,0x10,0xa2,0x27,0x20,0xb1,0x29,0xa2,0x0a,0x20,0x94,0x28}))))
+        return NativeResource::ecl_engine;
+    if(name=="ECL65.PRG" &&
+       ((matches(2,{0xa9,0x10,0x20}) && matches(7,{0x90,0x0e,0xad,0x82,0x7e,0x29,0xf8,0x8d,0x82,0x7e,0x20})) ||
+        (load==0x1000 && size==753 && matches(2,{0x06,0x00,0x04,0x81,0x3b,0x5e,0xa8,0x00,0x00,0x00,0x82,0x20,0x67,0x14}))))
+        return NativeResource::services;
+    // Curse's ending program is different from Pool's supported 1381-byte
+    // ending/graphics constructor; keep that existing visual path intact.
+    if(name=="FINAL.PRG" && size==2470 && matches(2,{0x20,0x04,0x0c,0x20,0x0b,0x0c,0x20,0x5f,0x08,0x20,0x93,0x08,0x20,0x60,0x0c}))
+        return NativeResource::ending;
+    return NativeResource::none;
 }
 
 bool relocated(unsigned address)
@@ -1203,9 +1243,23 @@ PictureArchive hillsfar_display(const fs::path& path, const Bytes& bytes)
 }
 }
 
+bool is_c64_native_program(const fs::path& path)
+{
+    const auto name=upper(path.filename().u8string());
+    if(!native_candidate(name))return false;
+    std::ifstream file(path,std::ios::binary|std::ios::ate);
+    const auto size=file.tellg();
+    if(size<22)return false;
+    Bytes header(static_cast<std::size_t>(std::min<std::streamoff>(size,64)));
+    file.seekg(0);
+    if(!file.read(reinterpret_cast<char*>(header.data()),header.size()))return false;
+    return native_resource(name,header,static_cast<std::size_t>(size))!=NativeResource::none;
+}
+
 bool is_c64_picture(const fs::path& path)
 {
     const auto name = upper(path.filename().u8string());
+    if(is_c64_native_program(path))return false;
     return name == "TITLEPG.PRG" || name == "INIT.PRG" || name == "CHARSET.PRG" ||
            name == "SPR.TP" || name == "SPELLE65.PRG" || name == "SPELLE66.PRG" || name == "SPELLE64.PRG" ||
            name == "COM.PREP.PRG" || name == "SQRPACI00.PRG" || name == "FINAL.PRG" ||
@@ -1613,6 +1667,7 @@ std::vector<RecordRow> pool_party(const fs::path& path, const Bytes& selected, b
 bool is_c64_record(const fs::path& path)
 {
     const auto name = upper(path.filename().u8string());
+    if(is_c64_native_program(path))return true;
     return hillsfar_character(name) || character_filename(name) || later_save(name) ||
            name == "SAVEDGAME0.PRG" || name == "SAVEDGAME1.PRG" ||
            name == "ITEMS.PRG" || name == "ITEMNAMES.PRG" || std::regex_match(name, records);
@@ -1622,6 +1677,22 @@ std::vector<RecordRow> read_c64_records(const fs::path& path)
 {
     const auto name = upper(path.filename().u8string());
     const auto bytes = read_prg(path);
+    if(const auto native=native_resource(name,bytes,bytes.size());native!=NativeResource::none) {
+        const char* label=native==NativeResource::ecl_engine ? "Native ECL runtime overlay" :
+            native==NativeResource::services ? "Native service overlay and tables" :
+            native==NativeResource::drive ? "Native 1541 drive program" : "Native ending program";
+        std::string address="$0000";
+        constexpr char digits[]="0123456789ABCDEF";
+        for(unsigned i=0;i<4;++i)address[4-i]=digits[(word(bytes,0)>>(i*4))&15];
+        RecordRow row{0,0,label,{{"Format","Native 6502 machine code / embedded data; not ECL bytecode or a picture"},
+            {"Disk load address",address},
+            {"Payload bytes",std::to_string(bytes.size()-2)},
+            {"Detection","Verified native entry signature, filename and supported load layout"},
+            {"Viewing","Program identification only; no script or picture decoding is attempted"}}};
+        if(native==NativeResource::drive)
+            row.fields.emplace_back("Hardware evidence","Drive I/O accesses $1802, $1C00 and $1C0C; the disk load prefix is not necessarily the drive runtime address");
+        return {std::move(row)};
+    }
     if (hillsfar_character(name)) {
         // CG0 fills the character block at $14d3 and indexes the name at $14d5.
         require(bytes, 202, 0x14d3);

@@ -1775,6 +1775,40 @@ void ecl_scripts(const fs::path& dir)
 namespace {
 void c64_assets(const fs::path& dir)
 {
+    const auto native=dir/"native-dispatch";fs::create_directories(native);
+    const auto program=[&](const char* name,unsigned load,unsigned size,const Bytes& prefix) {
+        Bytes data(size);data[0]=static_cast<std::uint8_t>(load);data[1]=static_cast<std::uint8_t>(load>>8);
+        std::copy(prefix.begin(),prefix.end(),data.begin()+2);const auto path=native/name;write(path,data);
+        check(is_c64_native_program(path) && !is_c64_picture(path) && !is_ecl_archive(path) &&
+              record_kind(path)==RecordKind::c64 && read_record_rows(path).size()==1,
+              "Native C64 overlay was dispatched as ECL or artwork");
+        return path;
+    };
+    program("ECL64.PRG",0x4000,4829,{0x20,0x1c,0x80,0x8d,0x54,0x94,0x30,0x0f,0xb0,0x0d,0x20});
+    program("ECL64.PRG",0x4000,4827,{0xa9,0x00,0x8d,0xcc,0xbe,0x20,0x28,0x80,0x8d,0x6c,0xbe});
+    program("ECL64.PRG",0x1000,745,{0x20,0xb7,0x10,0xa2,0x27,0x20,0xb1,0x29,0xa2,0x0a,0x20,0x94,0x28});
+    program("ECL65.PRG",0x1220,7022,{0xa9,0x10,0x20,0x9c,0x40,0x90,0x0e,0xad,0x82,0x7e,0x29,0xf8,0x8d,0x82,0x7e,0x20});
+    program("ECL65.PRG",0x1000,753,{0x06,0x00,0x04,0x81,0x3b,0x5e,0xa8,0x00,0x00,0x00,0x82,0x20,0x67,0x14});
+    Bytes drive(16,0xa0);drive.insert(drive.end(),{0x78,0xa9,0x7a,0x8d,0x02,0x18,0xad,0x00,0x1c,0x09,0x0c,0x8d,0x00,0x1c});
+    for(unsigned load:{0x0400u,0x3000u,0x4000u}) {
+        const auto path=program("PIC64.PRG",load,738,drive);
+        check(read_record_rows(path)[0].name=="Native 1541 drive program","Drive CPU program lost its identification");
+    }
+    program("FINAL.PRG",0x3000,2470,{0x20,0x04,0x0c,0x20,0x0b,0x0c,0x20,0x5f,0x08,0x20,0x93,0x08,0x20,0x60,0x0c});
+    Bytes pool_final(1381);pool_final[1]=0x10;pool_final[2]=0xa9;
+    write(native/"FINAL.PRG",pool_final);
+    check(!is_c64_native_program(native/"FINAL.PRG") && is_c64_picture(native/"FINAL.PRG"),
+          "Pool's supported native ending lost its visual decoder");
+    Bytes genuine{0,0x10};
+    for(unsigned i=0;i<5;++i)genuine.insert(genuine.end(),{1,1,0x14,0x99});genuine.push_back(0);
+    for(const auto* name:{"ECL64.PRG","ECL65.PRG"}) {
+        const auto path=native/name;write(path,genuine);
+        check(!is_c64_native_program(path) && is_ecl_archive(path) && record_kind(path)==RecordKind::ecl &&
+              read_record_rows(path).size()==1,"Native overlay detection excluded a genuine same-name ECL script");
+    }
+    genuine.resize(10);write(native/"ECL65.PRG",genuine);
+    check(!is_c64_native_program(native/"ECL65.PRG") && is_ecl_archive(native/"ECL65.PRG"),
+          "A truncated ECL file was silently relabelled as native code");
     Bytes party(7426);
     party[1] = 0x40;
     party[2 + 0xc00] = party[2 + 0x400 + 5 * 256] = 'A';
@@ -1901,6 +1935,10 @@ void c64_assets(const fs::path& dir)
     const auto pic = dir / "PIC02.PRG";
     write(pic, picture);
     const auto gallery = read_c64_picture(pic);
+    write(native/"PIC64.PRG",picture);
+    check(!is_c64_native_program(native/"PIC64.PRG") && is_c64_picture(native/"PIC64.PRG") &&
+          read_c64_picture(native/"PIC64.PRG").frames.size()==2,
+          "Native drive detection excluded a genuine same-name picture");
     check(gallery.frames.size() == 2 && gallery.clips.size() == 1 &&
           gallery.frames[0].rgba[0] == 86 && gallery.frames[0].rgba[4] == 86 &&
           gallery.frames[1].rgba[0] == 0 && gallery.frames[1].rgba[3] == 255 &&
