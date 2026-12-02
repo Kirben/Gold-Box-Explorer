@@ -1957,6 +1957,32 @@ void c64_assets(const fs::path& dir)
         check(read_record_rows(path)[0].name=="Native 1541 drive program","Drive CPU program lost its identification");
     }
     program("FINAL.PRG",0x3000,2470,{0x20,0x04,0x0c,0x20,0x0b,0x0c,0x20,0x5f,0x08,0x20,0x93,0x08,0x20,0x60,0x0c});
+    for (const auto& layout : std::array<std::array<unsigned,5>,4>{{
+            {4460,0x4000,0x70,0xdd,0x15}, {4575,0x3000,0x23,0xa1,0x15},
+            {4616,0x3000,0x23,0x90,0x15}, {4602,0x4000,0x8c,0x06,0x16}}}) {
+        Bytes prefix{0x20,static_cast<std::uint8_t>(layout[2]),0x13,0xa2,0x01,0x20,
+            static_cast<std::uint8_t>(layout[3]),static_cast<std::uint8_t>(layout[4]),
+            0xa9,0x00,0x8d,0x33,0x7f,0x8d,0x6c,0x03,0x20,0x61,0x0a};
+        const auto path=program("COM.PREP.PRG",layout[1],layout[0],prefix);
+        check(read_record_rows(path)[0].name=="Native combat preparation overlay",
+              "Later combat setup lost its native identification");
+        Bytes data(layout[0]);data[0]=static_cast<std::uint8_t>(layout[1]);
+        data[1]=static_cast<std::uint8_t>(layout[1]>>8);
+        std::copy(prefix.begin(),prefix.end(),data.begin()+2);
+        data.pop_back();write(path,data);
+        check(!is_c64_native_program(path),"Truncated combat overlay accepted");
+        data.push_back(0);data[2]=0;write(path,data);
+        check(!is_c64_native_program(path),"Unverified combat overlay accepted");
+    }
+    program("COM.PREP.PRG",0x3000,4675,{0x20,0x79,0x13,0xad,0xc0,0x4b,0x8d,0x6d,0x16,
+        0xad,0xc1,0x4b,0x8d,0x6e,0x16,0xad,0xc2,0x4b,0x8d,0x6f,0x16,0xad,0x15,0x7f,0x29,0x7f,0xc9,0x1b});
+    Bytes pool_prep(4118);pool_prep[1]=0x10;
+    pool_prep[2+0x149b-0x800]=0xa2;pool_prep[3+0x149b-0x800]=0x3e;
+    pool_prep[2+0x14c1-0x800]=0xa9;pool_prep[3+0x14c1-0x800]=0x80;
+    write(native/"COM.PREP.PRG",pool_prep);
+    check(!is_c64_native_program(native/"COM.PREP.PRG") &&
+          is_c64_picture(native/"COM.PREP.PRG") && read_c64_picture(native/"COM.PREP.PRG").frames.size()==2,
+          "Pool combat preparation lost its visual decoder");
     Bytes pool_final(1381);pool_final[1]=0x10;pool_final[2]=0xa9;
     write(native/"FINAL.PRG",pool_final);
     check(!is_c64_native_program(native/"FINAL.PRG") && is_c64_picture(native/"FINAL.PRG"),

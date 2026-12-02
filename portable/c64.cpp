@@ -46,11 +46,12 @@ unsigned word(const Bytes& b, std::size_t at)
     return unsigned(b.at(at)) | unsigned(b.at(at + 1)) << 8;
 }
 
-enum class NativeResource { none, ecl_engine, services, drive, ending };
+enum class NativeResource { none, ecl_engine, services, drive, ending, combat_setup };
 
 bool native_candidate(const std::string& name)
 {
-    return name=="ECL64.PRG" || name=="ECL65.PRG" || name=="PIC64.PRG" || name=="FINAL.PRG";
+    return name=="ECL64.PRG" || name=="ECL65.PRG" || name=="PIC64.PRG" || name=="FINAL.PRG" ||
+           name=="COM.PREP.PRG";
 }
 
 NativeResource native_resource(const std::string& name,const Bytes& header,std::size_t size)
@@ -66,6 +67,18 @@ NativeResource native_resource(const std::string& name,const Bytes& header,std::
        matches(18,{0x78,0xa9,0x7a,0x8d,0x02,0x18,0xad,0x00,0x1c,0x09,0x0c,0x8d,0x00,0x1c}))
         return NativeResource::drive;
     if(load!=0x1000 && load!=0x1220 && load!=0x3000 && load!=0x4000)return NativeResource::none;
+    // Later COM.PREP overlays prepare combat and select an existing sprite.
+    // Pool's 4118-byte overlay instead contains the supported sprite constructor.
+    if(name=="COM.PREP.PRG" && size==4675 && load==0x3000 &&
+       matches(2,{0x20,0x79,0x13,0xad,0xc0,0x4b,0x8d,0x6d,0x16,0xad,0xc1,0x4b,0x8d,0x6e,0x16,
+                  0xad,0xc2,0x4b,0x8d,0x6f,0x16,0xad,0x15,0x7f,0x29,0x7f,0xc9,0x1b}))
+        return NativeResource::combat_setup; // Gateway disk 8 has a different entry.
+    if(name=="COM.PREP.PRG" && matches(10,{0xa9,0x00,0x8d,0x33,0x7f,0x8d,0x6c,0x03,0x20,0x61,0x0a}) &&
+       ((size==4460 && load==0x4000 && matches(2,{0x20,0x70,0x13,0xa2,0x01,0x20,0xdd,0x15})) ||
+        (size==4575 && load==0x3000 && matches(2,{0x20,0x23,0x13,0xa2,0x01,0x20,0xa1,0x15})) ||
+        (size==4616 && load==0x3000 && matches(2,{0x20,0x23,0x13,0xa2,0x01,0x20,0x90,0x15})) ||
+        (size==4602 && load==0x4000 && matches(2,{0x20,0x8c,0x13,0xa2,0x01,0x20,0x06,0x16}))))
+        return NativeResource::combat_setup;
     // A real ECL starts with five $01,$01 jump entries. Do not exclude an
     // otherwise valid script merely because its number is $64 or $65.
     if(matches(2,{1,1}))return NativeResource::none;
@@ -1794,6 +1807,7 @@ std::vector<RecordRow> read_c64_records(const fs::path& path)
     if(const auto native=native_resource(name,bytes,bytes.size());native!=NativeResource::none) {
         const char* label=native==NativeResource::ecl_engine ? "Native ECL runtime overlay" :
             native==NativeResource::services ? "Native service overlay and tables" :
+            native==NativeResource::combat_setup ? "Native combat preparation overlay" :
             native==NativeResource::drive ? "Native 1541 drive program" : "Native ending program";
         std::string address="$0000";
         constexpr char digits[]="0123456789ABCDEF";
@@ -1805,6 +1819,13 @@ std::vector<RecordRow> read_c64_records(const fs::path& path)
             {"Viewing","Program identification only; no script or picture decoding is attempted"}}};
         if(native==NativeResource::drive)
             row.fields.emplace_back("Hardware evidence","Drive I/O accesses $1802, $1C00 and $1C0C; the disk load prefix is not necessarily the drive runtime address");
+        if(native==NativeResource::combat_setup) {
+            row.fields.emplace_back("Runtime entry", "$0800 (relocated overlay)");
+            row.fields.emplace_back("Game", bytes.size()==4460 ? "Champions of Krynn" :
+                bytes.size()==4575 ? "Curse of the Azure Bonds" :
+                (bytes.size()==4616 || bytes.size()==4675) ? "Gateway to the Savage Frontier" : "Secret of the Silver Blades");
+            row.fields.emplace_back("Graphics setup", "Selects sprite 7 via $CFFF and sets its priority via $D01B; not Pool's embedded sprite constructor");
+        }
         return {std::move(row)};
     }
     if (hillsfar_character(name)) {
