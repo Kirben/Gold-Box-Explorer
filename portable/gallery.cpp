@@ -16,6 +16,9 @@
 #include "disk_image.h"
 
 #include <wx/dcbuffer.h>
+#include <wx/config.h>
+#include <wx/datetime.h>
+#include <wx/textdlg.h>
 #include <wx/dirctrl.h>
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -41,6 +44,31 @@
 
 namespace {
 namespace fs = std::filesystem;
+
+// Keep the selected row API shared with the gallery's other selection lists.
+class FileList : public wxListCtrl {
+public:
+    explicit FileList(wxWindow* parent) : wxListCtrl(parent, wxID_ANY, wxDefaultPosition,
+        wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL) {
+        InsertColumn(0, "Name", wxLIST_FORMAT_LEFT, 180);
+        InsertColumn(1, "Size", wxLIST_FORMAT_RIGHT, 90);
+        InsertColumn(2, "Modified", wxLIST_FORMAT_LEFT, 145);
+        InsertColumn(3, "Type", wxLIST_FORMAT_LEFT, 90);
+    }
+    int GetSelection() const { return static_cast<int>(GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED)); }
+    void SetSelection(int row) {
+        wxEventBlocker block(this, wxEVT_LIST_ITEM_SELECTED);
+        const auto old = GetSelection();
+        if (old >= 0) SetItemState(old, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        if (row >= 0) {
+            SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                         wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+            EnsureVisible(row);
+        }
+    }
+    void Clear() { DeleteAllItems(); }
+    int Append(const wxString& label) { return static_cast<int>(InsertItem(GetItemCount(), label)); }
+};
 
 struct ImageExportFormat {
     const char* name;
@@ -293,7 +321,7 @@ public:
         });
     }
 
-    void show(const goldbox::Frame* frame, int zoom, const wxString& filename = {})
+    void show(const goldbox::Frame* frame, double zoom, const wxString& filename = {})
     {
         native_image_ = wxNullImage;
         map_image_ = {};
@@ -307,7 +335,7 @@ public:
                 scale_to_fit();
             } else {
                 bitmap_ = wxBitmap(zoom == 1 ? native_image_ : native_image_.Scale(
-                    frame->width * zoom, frame->height * zoom, wxIMAGE_QUALITY_NEAREST));
+                    std::max(1, int(frame->width * zoom)), std::max(1, int(frame->height * zoom)), wxIMAGE_QUALITY_NEAREST));
             }
         }
         SetVirtualSize(!fit_ && bitmap_.IsOk() ? wxSize(bitmap_.GetWidth() + 24, bitmap_.GetHeight() + 24)
@@ -315,7 +343,7 @@ public:
         Refresh();
     }
 
-    void show_map(const goldbox::GeoMap& map, int zoom, int cursor_x, int cursor_y, int facing,
+    void show_map(const goldbox::GeoMap& map, double zoom, int cursor_x, int cursor_y, int facing,
                   const wxString& filename,
                   const goldbox::MapMask* visited = nullptr,
                   const goldbox::MapMask* changed = nullptr)
@@ -360,12 +388,12 @@ private:
                                                std::max(1, int(height * scale)), wxIMAGE_QUALITY_NEAREST));
     }
 
-    static wxBitmap draw_map(const goldbox::GeoMap& map, int zoom, int cursor_x, int cursor_y,
+    static wxBitmap draw_map(const goldbox::GeoMap& map, double zoom, int cursor_x, int cursor_y,
                              int facing, const goldbox::MapMask* visited,
                              const goldbox::MapMask* changed)
     {
         constexpr int side = goldbox::map_side;
-        const int cell = 12 * zoom;
+        const int cell = std::max(1, int(12 * zoom));
         const int edge = (side + 1) * cell;
         const int wall = std::max(1, cell / 12);
         wxBitmap bitmap(edge + 1, edge + 1);
@@ -468,8 +496,24 @@ public:
     {
         auto* panel = new wxPanel(this);
         auto* layout = new wxBoxSizer(wxVERTICAL);
-        const auto folder = initial.empty() ? fs::current_path()
-                          : fs::is_directory(initial) ? initial : fs::absolute(initial).parent_path();
+        auto folder = initial.empty() ? fs::current_path()
+                    : fs::is_directory(initial) ? initial : fs::absolute(initial).parent_path();
+        if (initial.empty()) {
+            wxConfig config("GoldBoxExplorer-wx");
+            const auto saved = config.Read("LastDirectory", "");
+            std::error_code error;
+            const auto candidate = fs::u8path(saved.ToUTF8().data());
+            if (!saved.empty() && fs::is_directory(candidate, error)) folder = candidate;
+        }
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
+            if (!current_folder_.empty()) {
+                wxConfig config("GoldBoxExplorer-wx");
+                const auto folder = active_image_.empty() ? current_folder_ : active_image_.parent_path();
+                config.Write("LastDirectory", wxString::FromUTF8(folder.u8string()));
+                config.Flush();
+            }
+            event.Skip();
+        });
 
         auto* columns = make_splitter(panel);
         auto* file_split = make_splitter(columns);
@@ -479,7 +523,7 @@ public:
         auto* folders = new wxGenericDirCtrl(columns, wxID_ANY,
             wxString::FromUTF8(folder.u8string()), wxDefaultPosition,
             wxSize(220, -1), wxDIRCTRL_DIR_ONLY);
-        files_ = new wxListBox(file_split, wxID_ANY);
+        files_ = new FileList(file_split);
         pictures_ = new wxListBox(picture_split_, wxID_ANY);
         pictures_->Hide();
         preview_split_ = make_splitter(content);
@@ -500,6 +544,10 @@ public:
         preview_split_->Initialize(preview_);
         hex_ = new HexView(content);
         hex_->Hide();
+        text_ = new wxTextCtrl(content, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
+                              wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
+        text_->SetFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE));
+        text_->Hide();
         tables_ = make_splitter(content);
         record_list_ = new RecordList(tables_);
         details_ = new RecordDetails(tables_);
@@ -507,17 +555,19 @@ public:
         tables_->Hide();
         content_layout->Add(preview_split_, 1, wxEXPAND);
         content_layout->Add(hex_, 1, wxEXPAND);
+        content_layout->Add(text_, 1, wxEXPAND);
         content_layout->Add(tables_, 1, wxEXPAND);
         content->SetSizer(content_layout);
         picture_split_->Initialize(content);
-        file_split->SplitVertically(files_, picture_split_, FromDIP(165));
+        file_split->SplitVertically(files_, picture_split_, FromDIP(330));
         columns->SplitVertically(folders, file_split, FromDIP(220));
         layout->Add(columns, 1, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, 8);
 
         zoom_ = new wxChoice(panel, wxID_ANY);
-        for (int i = 1; i <= 4; ++i)
-            zoom_->Append(wxString::Format("%dx", i));
-        zoom_->SetSelection(1);
+        for (const auto percent : zoom_levels_)
+            zoom_->Append(wxString::Format("%d%%", percent));
+        zoom_->Append("Custom...");
+        zoom_->SetSelection(5);
         auto* controls = new wxBoxSizer(wxHORIZONTAL);
         controls->Add(zoom_, 0, wxRIGHT, 8);
         play_ = new wxButton(panel, wxID_ANY, "Play");
@@ -599,6 +649,16 @@ public:
         file_menu->Append(wxID_EXIT, "E&xit");
         auto* menu_bar = new wxMenuBar;
         menu_bar->Append(file_menu, "&File");
+        auto* view_menu = new wxMenu;
+        view_menu->Append(wxID_ZOOM_IN, "Zoom &In\tCtrl++");
+        view_menu->Append(wxID_ZOOM_OUT, "Zoom &Out\tCtrl+-");
+        view_menu->Append(wxID_ZOOM_100, "&Actual Size\tCtrl+0");
+        menu_bar->Append(view_menu, "&View");
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_zoom(std::min(8.0, zoom_factor_ * 2)); }, wxID_ZOOM_IN);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_zoom(std::max(0.1, zoom_factor_ / 2)); }, wxID_ZOOM_OUT);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_zoom(1); }, wxID_ZOOM_100);
+        for (const auto id : {wxID_ZOOM_IN, wxID_ZOOM_OUT, wxID_ZOOM_100})
+            Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) { event.Enable(zoom_->IsShown()); }, id);
         auto* help_menu = new wxMenu;
         help_menu->Append(wxID_ABOUT, "&About Gold Box Explorer...");
         menu_bar->Append(help_menu, "&Help");
@@ -662,8 +722,15 @@ public:
                 browse(fs::u8path(path.ToUTF8().data()), {});
             }
         });
-        files_->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { open(); });
-        files_->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) {
+        files_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { if (!listing_files_) open(); });
+        files_->Bind(wxEVT_LIST_COL_CLICK, [this](wxListEvent& event) {
+            const auto selected = files_->GetSelection();
+            const auto name = selected >= 0 ? paths_.at(selected).filename() : fs::path{};
+            sort_ascending_ = sort_column_ == event.GetColumn() ? !sort_ascending_ : true;
+            sort_column_ = event.GetColumn();
+            browse(current_folder_, name);
+        });
+        files_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent&) {
             const auto selected = files_->GetSelection();
             if (selected == wxNOT_FOUND)
                 return;
@@ -725,7 +792,20 @@ public:
                 }
             }
         }, playback_timer_.GetId());
-        zoom_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { preview_->Scroll(0, 0); render(); });
+        zoom_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+            const auto index = zoom_->GetSelection();
+            if (index == int(zoom_levels_.size())) {
+                wxTextEntryDialog dialog(this, "Zoom percentage (10 to 800):", "Custom zoom",
+                                         wxString::Format("%d", int(zoom_factor_ * 100 + 0.5)));
+                long percent = 0;
+                if (dialog.ShowModal() != wxID_OK) { sync_zoom(); return; }
+                if (!dialog.GetValue().ToLong(&percent) || percent < 10 || percent > 800) {
+                    wxMessageBox("Enter a percentage from 10 to 800.", "Invalid zoom", wxOK | wxICON_INFORMATION, this);
+                    sync_zoom(); return;
+                }
+                set_zoom(percent / 100.0);
+            } else if (index >= 0) set_zoom(zoom_levels_[index] / 100.0);
+        });
         facing_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { render(); });
         original_map_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { render(); });
         record_list_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent& event) {
@@ -733,6 +813,16 @@ public:
                 show_fields(static_cast<std::size_t>(event.GetIndex()));
         });
         Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+            if (event.ControlDown() && zoom_->IsShown()) {
+                const auto key = event.GetKeyCode();
+                if (key == '+' || key == '=' || key == WXK_ADD || key == WXK_NUMPAD_ADD) {
+                    set_zoom(std::min(8.0, zoom_factor_ * 2)); return;
+                }
+                if (key == '-' || key == WXK_SUBTRACT || key == WXK_NUMPAD_SUBTRACT) {
+                    set_zoom(std::max(0.1, zoom_factor_ / 2)); return;
+                }
+                if (key == '0' || key == WXK_NUMPAD0) { set_zoom(1); return; }
+            }
             const auto* focus = wxWindow::FindFocus();
             if (map_navigation_available() && !event.HasModifiers() &&
                 (focus == preview_ || focus == perspective_ ||
@@ -815,7 +905,7 @@ private:
     std::optional<wxPoint> map_cell(wxPoint position) const
     {
         const auto p = preview_->CalcUnscrolledPosition(position) - wxPoint(12, 12);
-        const int cell = 12 * (zoom_->GetSelection() + 1);
+        const int cell = std::max(1, int(12 * zoom_factor_));
         const int edge = (goldbox::map_side + 1) * cell;
         if (p.x < cell || p.y < cell || p.x >= edge || p.y >= edge)
             return {};
@@ -1166,6 +1256,7 @@ private:
 
     void browse(const fs::path& folder, const fs::path& selected)
     {
+        listing_files_ = true;
         current_folder_ = folder;
         paths_.clear();
         files_->Clear();
@@ -1185,7 +1276,27 @@ private:
             if (it->is_regular_file(file_error) || (!active_image_.empty() && it->is_directory(file_error)))
                 paths_.push_back(it->path());
         }
-        std::sort(paths_.begin(), paths_.end());
+        struct FileInfo { std::uintmax_t size = 0; fs::file_time_type modified{}; std::string type; bool directory = false; };
+        std::map<fs::path, FileInfo> info;
+        for (const auto& path : paths_) {
+            std::error_code error;
+            auto& entry = info[path];
+            entry.directory = fs::is_directory(path, error);
+            if (!entry.directory) { entry.size = fs::file_size(path, error); if (error) entry.size = 0; }
+            error.clear(); entry.modified = fs::last_write_time(path, error);
+            if (error) entry.modified = {};
+            entry.type = entry.directory ? "Directory" : path.extension().u8string();
+        }
+        std::sort(paths_.begin(), paths_.end(), [&](const auto& a, const auto& b) {
+            const auto& x = info.at(a); const auto& y = info.at(b);
+            if (x.directory != y.directory) return x.directory;
+            int compare = 0;
+            if (sort_column_ == 1) compare = x.size < y.size ? -1 : x.size > y.size ? 1 : 0;
+            else if (sort_column_ == 2) compare = x.modified < y.modified ? -1 : x.modified > y.modified ? 1 : 0;
+            else if (sort_column_ == 3) compare = x.type.compare(y.type);
+            if (!compare) compare = a.filename().compare(b.filename());
+            return sort_ascending_ ? compare < 0 : compare > 0;
+        });
         int index = active_image_.empty() ? 0 : 1;
         if (!active_image_.empty())
             files_->Append("[..]");
@@ -1195,6 +1306,14 @@ private:
             if (fs::is_directory(path, type_error) || goldbox::is_disk_image(path))
                 label = "[" + label + "]";
             const auto row = files_->Append(label);
+            const auto& entry = info.at(path);
+            if (!entry.directory) files_->SetItem(row, 1, wxString::Format("%llu", static_cast<unsigned long long>(entry.size)));
+            if (entry.modified != fs::file_time_type{}) {
+                const auto time = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                    entry.modified - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+                files_->SetItem(row, 2, wxDateTime(std::chrono::system_clock::to_time_t(time)).FormatISOCombined(' '));
+            }
+            files_->SetItem(row, 3, wxString::FromUTF8(entry.type));
             if (path.filename() == selected)
                 index = row;
         }
@@ -1202,6 +1321,7 @@ private:
             paths_.insert(paths_.begin(), current_folder_.parent_path());
         if (!paths_.empty())
             files_->SetSelection(std::min<int>(index, paths_.size() - 1));
+        listing_files_ = false;
         open();
         if (error)
             SetStatusText(wxString::FromUTF8(error.message()));
@@ -1313,6 +1433,7 @@ private:
                             }
                         }
                     }
+                    if (show_text(path)) return;
                     hex_->open(path);
                     SetStatusText(wxString::Format("%llu bytes",
                         static_cast<unsigned long long>(hex_->size())));
@@ -1388,9 +1509,64 @@ private:
         }
     }
 
+    void sync_zoom()
+    {
+        const int percent = int(zoom_factor_ * 100 + 0.5);
+        const auto found = std::find(zoom_levels_.begin(), zoom_levels_.end(), percent);
+        const auto custom = int(zoom_levels_.size());
+        zoom_->SetString(custom, found == zoom_levels_.end() ?
+            wxString::Format("Custom (%d%%)...", percent) : wxString("Custom..."));
+        zoom_->SetSelection(found == zoom_levels_.end() ? custom : int(found - zoom_levels_.begin()));
+    }
+
+    void set_zoom(double value)
+    {
+        zoom_factor_ = value;
+        sync_zoom();
+        preview_->Scroll(0, 0);
+        render();
+    }
+
+    bool show_text(const fs::path& path)
+    {
+        // Bound automatic text loading; large and binary files retain the virtual hex view.
+        std::error_code error;
+        const auto size = fs::file_size(path, error);
+        if (error || size > 2 * 1024 * 1024) return false;
+        std::ifstream input(path, std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+        if (input.bad() || bytes.size() != size) return false;
+        wxString value;
+        if (bytes.size() >= 2 && ((static_cast<unsigned char>(bytes[0]) == 0xff &&
+            static_cast<unsigned char>(bytes[1]) == 0xfe) ||
+            (static_cast<unsigned char>(bytes[0]) == 0xfe && static_cast<unsigned char>(bytes[1]) == 0xff))) {
+            if (bytes.size() % 2) return false;
+            if (static_cast<unsigned char>(bytes[0]) == 0xff)
+                value = wxString(bytes.data() + 2, wxMBConvUTF16LE(), bytes.size() - 2);
+            else value = wxString(bytes.data() + 2, wxMBConvUTF16BE(), bytes.size() - 2);
+            if (bytes.size() > 2 && value.empty()) return false;
+        } else {
+            for (const unsigned char c : bytes)
+                if ((c < 32 && c != '\r' && c != '\n' && c != '\t' && c != '\f') || c == 127) return false;
+            const auto start = bytes.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3u : 0u;
+            value = wxString::FromUTF8(bytes.data() + start, bytes.size() - start);
+            if (value.empty() && bytes.size() > start) return false;
+        }
+        if (value.find(wxChar(0)) != wxString::npos) return false;
+        for (const auto c : value)
+            if ((c < 32 && c != '\r' && c != '\n' && c != '\t' && c != '\f') || c == 127) return false;
+        show_view(false, false);
+        text_->ChangeValue(value);
+        text_->Show();
+        text_->GetParent()->Layout();
+        SetStatusText(wxString::Format("Text   |   %llu bytes", static_cast<unsigned long long>(size)));
+        return true;
+    }
+
     void show_view(bool picture, bool raw, bool records = false, bool perspective = false,
                    bool fields = false, bool map_comparison = false)
     {
+        text_->Hide();
         show_picture_list((picture && !saved_map_) || records);
         preview_split_->Show(picture);
         zoom_->Show(picture);
@@ -1490,7 +1666,7 @@ private:
     void show_frame(const goldbox::Frame& frame, bool fit = false)
     {
         const auto suffix = fit ? "-scene" + frame_suffix(frame) : frame_suffix(frame);
-        preview_->show(&frame, fit ? 0 : zoom_->GetSelection() + 1, export_name(suffix));
+        preview_->show(&frame, fit ? 0 : zoom_factor_, export_name(suffix));
     }
 
     void show_fields(std::size_t index)
@@ -1524,7 +1700,7 @@ private:
             const bool compare = save.original && save.copied;
             const bool original = save.original && (!save.copied || original_map_->GetValue());
             const auto& map = original ? *save.original : *save.copied;
-            preview_->show_map(map, zoom_->GetSelection() + 1, save.x, save.y, save.facing,
+            preview_->show_map(map, zoom_factor_, save.x, save.y, save.facing,
                                export_name(wxString::Format("-map-%02X", save.map_id)),
                                save.visited ? &*save.visited : nullptr, compare ? &save.changed : nullptr);
             show_view(true, false, false, false, false, compare);
@@ -1555,7 +1731,7 @@ private:
                 const bool has_walls = std::any_of(banks.begin(), banks.end(),
                     [](const auto& bank) { return !bank.empty(); });
                 const int direction = facing_->GetSelection();
-                preview_->show_map(map, zoom_->GetSelection() + 1, cursor_x_, cursor_y_,
+                preview_->show_map(map, zoom_factor_, cursor_x_, cursor_y_,
                                    direction,
                                    export_name(wxString::Format("-map-%02X", record.id)));
                 std::optional<goldbox::Frame> view;
@@ -1597,7 +1773,13 @@ private:
             show_frame(frames_.at(index), active_ && clip && clip->whole_archive);
     }
 
-    wxListBox* files_;
+    FileList* files_;
+    bool listing_files_ = false;
+    int sort_column_ = 0;
+    bool sort_ascending_ = true;
+    wxTextCtrl* text_;
+    inline static constexpr std::array<int, 9> zoom_levels_{50,75,100,125,150,200,300,400,800};
+    double zoom_factor_ = 2;
     wxListBox* pictures_;
     wxChoice* zoom_;
     wxButton* play_;
